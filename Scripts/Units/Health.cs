@@ -27,6 +27,13 @@ public partial class Health : Node
         if (IsDead) Died?.Invoke(info);
     }
 
+    /// <summary>Changes the maximum and refills to it (used for difficulty scaling at spawn).</summary>
+    public void SetMax(float max)
+    {
+        Max = max;
+        Current = max;
+    }
+
     public void Heal(float amount)
     {
         if (!IsDead) Current = Mathf.Min(Max, Current + amount);

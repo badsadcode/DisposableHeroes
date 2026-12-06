@@ -1,53 +1,73 @@
 using System.Collections.Generic;
 using Godot;
+using DisposableHeroes.Combat;
+using DisposableHeroes.Core;
 using DisposableHeroes.Squad;
 using DisposableHeroes.Units;
+using DisposableHeroes.World;
 
 namespace DisposableHeroes.UI;
 
 /// <summary>
-/// Greybox HUD: fireteam cards with soldiers' health, controls hint, box-select rectangle, end message.
-/// Built in code for Milestone 1; it gets the proper Spark UI treatment in the vertical slice.
+/// Greybox HUD: fireteam cards (health, hit flash, PINNED), controls hint, box-select rectangle,
+/// damage-direction markers and the end message.
+/// Built in code for now; it gets the proper Spark UI treatment in the vertical slice.
 /// </summary>
 public partial class Hud : CanvasLayer
 {
     private const string Hint =
-        "LMB move  ·  LMB enemy: focus fire  ·  RMB hold: fire at cursor  ·  drag: box select  ·  1 / 2 / TAB teams  ·  " +
+        "LMB move (hold to steer)  ·  RMB hold: fire  ·  1 / 2 / TAB teams  ·  SHIFT+click / drag: select  ·  " +
         "WASD pan  ·  Q/E rotate  ·  wheel zoom  ·  SPACE follow  ·  F5 restart";
 
+    private static readonly Color NormalName = new(0.92f, 0.92f, 0.88f);
+    private static readonly Color HitName = new(1f, 0.25f, 0.2f);
+    private static readonly Color DeadName = new(0.85f, 0.3f, 0.25f);
+
+    private sealed class Row
+    {
+        public Label Name = null!;
+        public ProgressBar Hp = null!;
+        public Label Status = null!;
+        public float Flash;
+    }
+
     private SquadController _squad = null!;
-    private Control _root = null!;
+    private DamageIndicators _indicators = null!;
     private Label _message = null!;
     private Label _fps = null!;
     private ColorRect _dragRect = null!;
     private readonly Dictionary<Fireteam, PanelContainer> _teamPanels = new();
-    private readonly Dictionary<Unit, (Label name, ProgressBar hp)> _rows = new();
+    private readonly Dictionary<Unit, Row> _rows = new();
 
-    public void Bind(SquadController squad)
+    public void Bind(SquadController squad, TacticalCamera camera)
     {
         _squad = squad;
 
-        _root = new Control { MouseFilter = Control.MouseFilterEnum.Ignore };
-        AddChild(_root);
-        _root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        var root = new Control { MouseFilter = Control.MouseFilterEnum.Ignore };
+        AddChild(root);
+        root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+        _indicators = new DamageIndicators { Camera = camera, MouseFilter = Control.MouseFilterEnum.Ignore };
+        root.AddChild(_indicators);
+        _indicators.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
         var hint = new Label { Text = Hint, HorizontalAlignment = HorizontalAlignment.Center, MouseFilter = Control.MouseFilterEnum.Ignore };
         hint.AddThemeFontSizeOverride("font_size", 13);
         hint.AddThemeColorOverride("font_color", new Color(1f, 1f, 1f, 0.75f));
-        _root.AddChild(hint);
+        root.AddChild(hint);
         hint.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopWide);
         hint.OffsetTop = 8;
 
         _fps = new Label { MouseFilter = Control.MouseFilterEnum.Ignore };
         _fps.AddThemeFontSizeOverride("font_size", 12);
-        _root.AddChild(_fps);
+        root.AddChild(_fps);
         _fps.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopRight);
         _fps.OffsetLeft = -90;
         _fps.OffsetTop = 30;
 
         var teamsBox = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         teamsBox.AddThemeConstantOverride("separation", 12);
-        _root.AddChild(teamsBox);
+        root.AddChild(teamsBox);
         teamsBox.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomLeft);
         teamsBox.GrowVertical = Control.GrowDirection.Begin;
         teamsBox.OffsetLeft = 16;
@@ -66,16 +86,23 @@ public partial class Hud : CanvasLayer
         _message.AddThemeFontSizeOverride("font_size", 34);
         _message.AddThemeColorOverride("font_outline_color", Colors.Black);
         _message.AddThemeConstantOverride("outline_size", 8);
-        _root.AddChild(_message);
+        root.AddChild(_message);
         _message.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
 
         _dragRect = new ColorRect { Color = new Color(1f, 0.85f, 0.3f, 0.15f), Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore };
-        _root.AddChild(_dragRect);
+        root.AddChild(_dragRect);
+
+        EventBus.Instance.UnitDamaged += OnUnitDamaged;
+    }
+
+    public override void _ExitTree()
+    {
+        if (EventBus.Instance != null) EventBus.Instance.UnitDamaged -= OnUnitDamaged;
     }
 
     private Control BuildTeamPanel(Fireteam team, int index)
     {
-        var panel = new PanelContainer { CustomMinimumSize = new Vector2(230, 0) };
+        var panel = new PanelContainer { CustomMinimumSize = new Vector2(270, 0) };
         _teamPanels[team] = panel;
 
         var box = new VBoxContainer();
@@ -89,21 +116,36 @@ public partial class Hud : CanvasLayer
 
         foreach (var u in team.Members)
         {
-            var row = new HBoxContainer();
-            var name = new Label { Text = u.DisplayName, CustomMinimumSize = new Vector2(110, 0) };
-            name.AddThemeFontSizeOverride("font_size", 13);
-            var hp = new ProgressBar
+            var line = new HBoxContainer();
+            var row = new Row
             {
-                MinValue = 0, MaxValue = u.Health.Max, Value = u.Health.Current,
-                ShowPercentage = false, CustomMinimumSize = new Vector2(100, 10),
-                SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
+                Name = new Label { Text = u.DisplayName, CustomMinimumSize = new Vector2(105, 0) },
+                Hp = new ProgressBar
+                {
+                    MinValue = 0, MaxValue = u.Health.Max, Value = u.Health.Current,
+                    ShowPercentage = false, CustomMinimumSize = new Vector2(90, 10),
+                    SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
+                },
+                Status = new Label { CustomMinimumSize = new Vector2(55, 0) }
             };
-            row.AddChild(name);
-            row.AddChild(hp);
-            box.AddChild(row);
-            _rows[u] = (name, hp);
+            row.Name.AddThemeFontSizeOverride("font_size", 13);
+            row.Status.AddThemeFontSizeOverride("font_size", 11);
+            row.Status.AddThemeColorOverride("font_color", new Color(1f, 0.75f, 0.2f));
+            line.AddChild(row.Name);
+            line.AddChild(row.Hp);
+            line.AddChild(row.Status);
+            box.AddChild(line);
+            _rows[u] = row;
         }
         return panel;
+    }
+
+    private void OnUnitDamaged(Unit unit, DamageInfo info)
+    {
+        if (unit.Faction != Faction.Squad) return;
+        if (_rows.TryGetValue(unit, out var row)) row.Flash = 0.35f;
+        if (info.Source is Unit attacker)
+            _indicators.Add(attacker.GlobalPosition);
     }
 
     public void ShowMessage(string text)
@@ -115,18 +157,24 @@ public partial class Hud : CanvasLayer
     public override void _Process(double delta)
     {
         if (_squad == null) return;
+        float dt = (float)delta;
 
         foreach (var (team, panel) in _teamPanels)
             panel.SelfModulate = _squad.IsSelected(team) ? Colors.White : new Color(1f, 1f, 1f, 0.45f);
 
         foreach (var (unit, row) in _rows)
         {
-            row.hp.Value = unit.Health.Current;
+            row.Hp.Value = unit.Health.Current;
             if (!unit.IsAlive)
             {
-                row.name.Text = $"KIA  {unit.DisplayName}";
-                row.name.AddThemeColorOverride("font_color", new Color(0.85f, 0.3f, 0.25f));
+                row.Name.Text = $"KIA  {unit.DisplayName}";
+                row.Name.AddThemeColorOverride("font_color", DeadName);
+                row.Status.Text = "";
+                continue;
             }
+            row.Flash = Mathf.Max(0f, row.Flash - dt);
+            row.Name.AddThemeColorOverride("font_color", row.Flash > 0f ? HitName : NormalName);
+            row.Status.Text = unit.IsPinned ? "PINNED" : unit.Weapon.IsReloading ? "reload" : "";
         }
 
         if (_squad.DragRect is Rect2 r)
@@ -141,5 +189,83 @@ public partial class Hud : CanvasLayer
         }
 
         _fps.Text = $"{Engine.GetFramesPerSecond()} FPS";
+    }
+}
+
+/// <summary>
+/// Red markers showing where incoming fire came from: a bracket on the shooter's position if it's on screen,
+/// an arrow at the screen edge if it isn't. Each fades out after a moment.
+/// </summary>
+public partial class DamageIndicators : Control
+{
+    private const float Lifetime = 1.4f;
+    private const float EdgeMargin = 40f;
+    private const float MergeDistance = 3f;
+
+    public TacticalCamera Camera { get; set; } = null!;
+
+    private readonly List<(Vector3 pos, float age)> _marks = new();
+
+    public void Add(Vector3 worldPos)
+    {
+        // One marker per shooter position: refresh instead of stacking.
+        for (int i = 0; i < _marks.Count; i++)
+        {
+            if (_marks[i].pos.DistanceTo(worldPos) < MergeDistance)
+            {
+                _marks[i] = (worldPos, 0f);
+                return;
+            }
+        }
+        _marks.Add((worldPos, 0f));
+    }
+
+    public override void _Process(double delta)
+    {
+        for (int i = _marks.Count - 1; i >= 0; i--)
+        {
+            var m = _marks[i];
+            m.age += (float)delta;
+            if (m.age > Lifetime) _marks.RemoveAt(i);
+            else _marks[i] = m;
+        }
+        QueueRedraw();
+    }
+
+    public override void _Draw()
+    {
+        Vector2 size = Size;
+        Vector2 center = size * 0.5f;
+        var bounds = new Rect2(Vector2.One * EdgeMargin, size - Vector2.One * EdgeMargin * 2f);
+
+        foreach (var (pos, age) in _marks)
+        {
+            float alpha = 1f - age / Lifetime;
+            var color = new Color(1f, 0.15f, 0.1f, alpha);
+            bool behind = Camera.Camera.IsPositionBehind(pos);
+            Vector2 screen = Camera.Camera.UnprojectPosition(pos + Vector3.Up);
+
+            if (!behind && bounds.HasPoint(screen))
+            {
+                // On screen: corner brackets around the shooter.
+                const float s = 16f, l = 7f;
+                foreach (var (cx, cy) in new[] { (-1f, -1f), (1f, -1f), (-1f, 1f), (1f, 1f) })
+                {
+                    Vector2 c = screen + new Vector2(cx * s, cy * s);
+                    DrawLine(c, c - new Vector2(cx * l, 0f), color, 3f);
+                    DrawLine(c, c - new Vector2(0f, cy * l), color, 3f);
+                }
+                continue;
+            }
+
+            // Off screen: arrow on the edge, pointing at the shooter.
+            Vector2 dir = (behind ? center - screen : screen - center).Normalized();
+            if (dir == Vector2.Zero) dir = Vector2.Up;
+            float tx = dir.X != 0f ? (bounds.Size.X * 0.5f) / Mathf.Abs(dir.X) : float.MaxValue;
+            float ty = dir.Y != 0f ? (bounds.Size.Y * 0.5f) / Mathf.Abs(dir.Y) : float.MaxValue;
+            Vector2 tip = center + dir * Mathf.Min(tx, ty);
+            Vector2 side = new(-dir.Y, dir.X);
+            DrawColoredPolygon(new[] { tip, tip - dir * 22f + side * 11f, tip - dir * 22f - side * 11f }, color);
+        }
     }
 }

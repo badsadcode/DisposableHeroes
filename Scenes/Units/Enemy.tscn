@@ -2,10 +2,17 @@
 
 [ext_resource type="PackedScene" path="res://Scenes/Units/Unit.tscn" id="1_base"]
 [ext_resource type="Script" path="res://Scripts/Units/EnemyBrain.cs" id="2_brain"]
+[ext_resource type="Material" path="res://Materials/Xray_Junta.tres" id="3_xray"]
 
 [sub_resource type="StandardMaterial3D" id="Mat_junta"]
+next_pass = ExtResource("3_xray")
 albedo_color = Color(0.5, 0.13, 0.11, 1)
 roughness = 0.75
+
+[sub_resource type="StandardMaterial3D" id="Mat_skin_junta"]
+next_pass = ExtResource("3_xray")
+albedo_color = Color(0.93, 0.74, 0.6, 1)
+roughness = 0.6
 
 [sub_resource type="StandardMaterial3D" id="Mat_beret"]
 albedo_color = Color(0.12, 0.1, 0.1, 1)
@@ -22,10 +29,13 @@ Faction = 1
 MoveSpeed = 5.4
 
 [node name="Health" parent="." index="1"]
-Max = 80.0
+Max = 85.0
 
 [node name="Body" parent="Visual" index="0"]
 material_override = SubResource("Mat_junta")
+
+[node name="Head" parent="Visual" index="1"]
+material_override = SubResource("Mat_skin_junta")
 
 [node name="Beret" type="MeshInstance3D" parent="Visual"]
 transform = Transform3D(0.97, -0.24, 0, 0.24, 0.97, 0, 0, 0, 1, 0.04, 1.56, 0)

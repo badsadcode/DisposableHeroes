@@ -15,8 +15,8 @@ public partial class FxManager : Node3D
 
     private const int TracerPoolSize = 96;
     private const int FlashPoolSize = 12;
-    private const float TracerLife = 0.09f;
-    private const float TracerThickness = 0.05f;
+    private const float TracerLife = 0.13f;
+    private const float TracerThickness = 0.06f;
     private const float FlashLife = 0.05f;
 
     public PixelParticles Particles { get; private set; } = null!;

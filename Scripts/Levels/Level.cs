@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Godot;
+using DisposableHeroes.Combat;
 
 namespace DisposableHeroes.Levels;
 
@@ -12,6 +13,7 @@ public sealed record EnemySpawn(Vector3 Position, List<Vector3> Patrol);
 ///   SquadSpawn (Marker3D)
 ///   EnemySpawns (Node3D): one Marker3D per enemy, whose own Marker3D children are its patrol points
 ///   DevAdvanceTarget (Marker3D, optional): where --auto-advance sends the squad
+/// Solid obstacles that should offer cover go in the "cover" group (box collision shapes).
 /// Authored levels can provide these directly in the scene. GreyboxLevel builds them in code.
 /// </summary>
 public partial class Level : Node3D
@@ -64,9 +66,11 @@ public partial class Level : Node3D
         mesh.CellSize = 0.25f;
         mesh.CellHeight = 0.25f;
         mesh.GeometryParsedGeometryType = NavigationMesh.ParsedGeometryType.StaticColliders;
+        mesh.GeometryCollisionMask = PhysicsLayers.NavigationObstacles;
         mesh.GeometrySourceGeometryMode = NavigationMesh.SourceGeometryMode.RootNodeChildren;
         Navigation.NavigationMesh = mesh;
         Navigation.BakeNavigationMesh(false); // synchronous: units spawn right after
         GD.Print($"[DH] Navmesh baked: {mesh.GetPolygonCount()} polygons");
+        CoverSystem.Current?.RequestGeneration(Navigation.GetNavigationMap());
     }
 }

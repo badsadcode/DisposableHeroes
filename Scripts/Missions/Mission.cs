@@ -43,23 +43,26 @@ public partial class Mission : Node3D
         _squad = GetNode<SquadController>("Squad");
         _hud = GetNode<Hud>("Hud");
 
+        CombatStats.Reset();
         _level = LevelScene.Instantiate<Level>();
         AddChild(_level);
         MoveChild(_level, 0);
         _level.Prepare();
 
         SpawnSquad();
-        SpawnEnemies();
+        if (!DevOptions.NoEnemies) SpawnEnemies();
 
         _squad.Setup(_soldiers, _camera);
+        GetNode<FogOfWar>("FogOfWar").Track(_soldiers, _enemies);
+        GetNode<FeedbackDirector>("Feedback").Camera = _camera;
         _camera.MapHalfExtent = _level.HalfExtent - 4f;
         _camera.FollowTarget = _squad.SelectedCentroid;
         _camera.SnapTo(_level.SquadSpawn);
-        _hud.Bind(_squad);
+        _hud.Bind(_squad, _camera);
 
         EventBus.Instance.UnitDied += OnUnitDied;
         EventBus.Instance.UnitDamaged += OnUnitDamaged;
-        GD.Print($"[DH] Mission started: {_soldiers.Count} soldiers vs {_enemies.Count} enemies");
+        GD.Print($"[DH] Mission started: {_soldiers.Count} soldiers vs {_enemies.Count} enemies ({Difficulty.Current})");
     }
 
     public override void _ExitTree()
@@ -139,11 +142,71 @@ public partial class Mission : Node3D
         RunDevHooks();
     }
 
+    private float _steerClock;
+    private bool _steerDone;
+
+    /// <summary>--steer-test: from 0.5 s to 6.5 s, sweep the move goal along an arc west of the landing zone, then stop.</summary>
+    private void RunSteerTest(float dt)
+    {
+        if (_steerDone || _time < 0.5f) return;
+        Vector3 Arc(float t) => _level.SquadSpawn + new Vector3(-Mathf.Sin(t * Mathf.Pi) * 14f, 0f, -t * 18f);
+        if (_steerClock == 0f) _squad.BeginSteer(Arc(0.05f));
+        _steerClock += dt;
+        float t = Mathf.Min(1f, _steerClock / 6f);
+        _squad.SteerTo(Arc(t));
+        if (t >= 1f)
+        {
+            _steerDone = true;
+            GD.Print($"[DH] Steer test: goal {Arc(1f)} released at {_time:0.0}s");
+        }
+    }
+
+    private bool _orderIssued, _orderReported;
+
+    /// <summary>
+    /// --order-test: at 2.5 s (cover points exist by then) send the whole squad somewhere tricky; at 12 s report
+    /// who ended up on the right side. "hut": into the west hut through its south doorway.
+    /// "wall": just behind the long wall, on the squad's side (south).
+    /// </summary>
+    private void RunOrderTest()
+    {
+        if (!_orderIssued && _time > 2.5f)
+        {
+            _orderIssued = true;
+            Vector3 target = DevOptions.OrderTest == "hut" ? new Vector3(-6f, 0f, -2f) : new Vector3(-2f, 0f, 17.5f);
+            _squad.IssueMoveAll(target);
+            GD.Print($"[DH] Order test '{DevOptions.OrderTest}': move to {target}");
+        }
+        if (_orderReported || _time < 12f) return;
+        _orderReported = true;
+        int ok = 0;
+        foreach (var s in _soldiers)
+        {
+            Vector3 p = s.GlobalPosition;
+            bool good = DevOptions.OrderTest == "hut"
+                ? p.X > -8.85f && p.X < -3.15f && p.Z > -4.35f && p.Z < 0.35f   // inside the hut walls
+                : p.Z > 16.3f && p.Z < 21f;                                      // south of the wall, close to it
+            if (good) ok++;
+            GD.Print($"[DH]   {s.DisplayName,-12} ({p.X:0.0}, {p.Z:0.0}) {(good ? "OK" : "WRONG SIDE / TOO FAR")} {(s.HasDestination ? "(still moving)" : "")}");
+        }
+        GD.Print($"[DH] Order test '{DevOptions.OrderTest}': {ok}/{_soldiers.Count} where they should be");
+    }
+
     private void RunDevHooks()
     {
+        if (DevOptions.OrderTest != null) RunOrderTest();
+        if (DevOptions.SteerTest) RunSteerTest((float)GetProcessDeltaTime());
+        if (DevOptions.SteerTest && _steerDone && _time > 12f && !_devShotTaken && DevOptions.ScreenshotPath == null)
+        {
+            _devShotTaken = true;
+            Vector3 goal = _level.SquadSpawn + new Vector3(0f, 0f, -18f);
+            foreach (var s in _soldiers)
+                GD.Print($"[DH]   {s.DisplayName,-12} {(s.IsAlive ? "alive" : "dead ")} {s.GlobalPosition.DistanceTo(goal):0.0} m from goal, moving={s.HasDestination}");
+        }
         if (DevOptions.AutoAdvance && !_devAdvanced && _time > 0.5f && _level.DevAdvanceTarget is Vector3 target)
         {
             _devAdvanced = true;
+            _squad.DevEveryoneAutoFires = true;
             _squad.IssueMoveAll(target);
         }
 
@@ -165,6 +228,7 @@ public partial class Mission : Node3D
         GD.Print($"[DH] Summary at {_time:0.0}s: soldiers alive {_soldiers.Count(s => s.IsAlive)}/{_soldiers.Count}, " +
                  $"enemies alive {_enemies.Count(e => e.IsAlive)}/{_enemies.Count}, " +
                  $"hits taken: squad {_hitsTakenBySquad}, enemies {_hitsTakenByEnemies}");
+        GD.Print($"[DH] Stats: {CombatStats.Summary()}");
         GetTree().Quit();
     }
 }

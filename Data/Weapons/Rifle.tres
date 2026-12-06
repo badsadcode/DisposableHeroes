@@ -9,6 +9,6 @@ Damage = 20.0
 FireInterval = 0.14
 Range = 32.0
 SpreadDegrees = 2.0
-MagazineSize = 24
+MagazineSize = 0
 ReloadSeconds = 1.6
 NoiseRadius = 34.0

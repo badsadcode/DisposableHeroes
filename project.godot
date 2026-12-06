@@ -13,6 +13,7 @@ config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 [autoload]
 
 EventBus="*res://Scripts/Core/EventBus.cs"
+Sfx="*res://Scripts/Core/Sfx.cs"
 
 [display]
 

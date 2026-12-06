@@ -5,20 +5,18 @@ namespace DisposableHeroes.Units;
 
 /// <summary>
 /// Decision-making for one of the player's soldiers. Movement comes from orders (SquadController);
-/// this only decides what to shoot, in priority order:
-///   1. ForcedFirePoint: the player is holding RMB. Shoots there, no questions asked.
-///   2. FocusTarget: the enemy the player clicked, while it is visible and in range.
-///   3. The nearest visible enemy (automatic return fire).
-/// Holds fire if a squadmate is in the line of fire (except for forced fire: player's call).
+/// this only decides what to shoot:
+///   · ForcedFirePoint: the player is holding fire. Shoot there, nothing else. Bullets pass through
+///     squadmates harmlessly, so nobody holds fire for a mate in the way: the player said shoot.
+///   · Otherwise, only if AutoFire is on (the team the player is NOT controlling): return fire at the
+///     nearest detectable enemy, seen or heard firing nearby.
+/// (Playtest: automatic fire on the controlled team was confusing. The team you control shoots when you say so.)
 /// </summary>
 public partial class SoldierBrain : Node
 {
     private const float ScanInterval = 0.2f;
     private const float AimToleranceDegrees = 12f;
-    private const float FiringMoveSpeed = 0.7f;
-
-    /// <summary>How far a soldier spots enemies on his own. Same as the enemy's sight: nobody gets a free first shot.</summary>
-    [Export] public float SightRange { get; set; } = 24f;
+    private const float FiringMoveSpeed = 0.75f;
 
     /// <summary>Delay between spotting a new target and opening fire. Veterans will get this lower.</summary>
     [Export] public float ReactionTime { get; set; } = 0.4f;
@@ -28,8 +26,8 @@ public partial class SoldierBrain : Node
     /// <summary>Set every frame while the player holds fire; null otherwise.</summary>
     public Vector3? ForcedFirePoint { get; set; }
 
-    /// <summary>The enemy the player told this soldier to shoot. Cleared when it dies.</summary>
-    public Unit? FocusTarget { get; set; }
+    /// <summary>Shoot back on his own. Off while the player is controlling this soldier's team.</summary>
+    public bool AutoFire { get; set; }
 
     public Unit? CurrentTarget { get; private set; }
 
@@ -49,7 +47,13 @@ public partial class SoldierBrain : Node
         if (ForcedFirePoint is Vector3 forced)
         {
             CurrentTarget = null;
-            Aim(forced, checkFriendlies: false);
+            Aim(forced, holdForFriendlies: false);
+            return;
+        }
+
+        if (!AutoFire)
+        {
+            StandDown();
             return;
         }
 
@@ -60,7 +64,8 @@ public partial class SoldierBrain : Node
             _scanTimer = ScanInterval;
             var chosen = ChooseTarget();
             if (chosen != null && chosen != CurrentTarget)
-                _reactionTimer = CurrentTarget == null ? ReactionTime * (float)GD.RandRange(0.8, 1.3) : ReactionTime * 0.5f;
+                _reactionTimer = (CurrentTarget == null ? ReactionTime * (float)GD.RandRange(0.8, 1.3) : ReactionTime * 0.5f)
+                                 * (1f + Unit.Suppression); // rattled soldiers react slower
             CurrentTarget = chosen;
         }
 
@@ -72,38 +77,36 @@ public partial class SoldierBrain : Node
                 Unit.LookTarget = target.CenterMass; // turn toward the threat while reacting
                 return;
             }
-            Aim(target.CenterMass, checkFriendlies: true);
+            Aim(target.CenterMass, holdForFriendlies: true);
         }
         else
         {
-            CurrentTarget = null;
-            Unit.LookTarget = null;
-            Unit.SpeedMultiplier = 1f;
+            StandDown();
         }
     }
 
-    private void Aim(Vector3 point, bool checkFriendlies)
+    private void StandDown()
+    {
+        CurrentTarget = null;
+        Unit.LookTarget = null;
+        Unit.SpeedMultiplier = 1f;
+    }
+
+    private void Aim(Vector3 point, bool holdForFriendlies)
     {
         Unit.LookTarget = point;
         Unit.SpeedMultiplier = FiringMoveSpeed;
         if (!Unit.IsFacing(point, AimToleranceDegrees)) return;
-        if (checkFriendlies && !Perception.HasClearLineOfFire(Unit, point)) return;
-        // Forced fire (no friendly check) is the player's responsibility: those bullets can hit squadmates.
-        Unit.Weapon.TryFire(point, canHitFriendlies: !checkFriendlies);
+        // Automatic fire doesn't shoot "through" a mate (it would look daft); ordered fire does.
+        if (holdForFriendlies && !Perception.HasClearLineOfFire(Unit, point)) return;
+        Unit.Weapon.TryFire(point);
     }
 
     private Unit? ChooseTarget()
     {
-        if (FocusTarget != null && (!IsInstanceValid(FocusTarget) || !FocusTarget.IsAlive))
-            FocusTarget = null;
-        // A player-assigned target can be engaged out to full weapon range; spotting on your own is shorter.
-        if (FocusTarget != null && Perception.CanSee(Unit, FocusTarget, Unit.Weapon.Data.Range))
-            return FocusTarget;
-
-        // Keep shooting the current target while it stays visible, rather than flicking between enemies.
-        if (CurrentTarget is { IsAlive: true } current && Perception.CanSee(Unit, current, SightRange * 1.2f))
+        // Keep shooting the current target while it stays detectable, rather than flicking between enemies.
+        if (CurrentTarget is { IsAlive: true } current && Perception.CanDetect(Unit, current, Perception.SightRange))
             return current;
-
-        return Perception.FindNearestVisibleHostile(Unit, SightRange);
+        return Perception.FindNearestDetectableHostile(Unit, Perception.SightRange);
     }
 }

@@ -30,11 +30,16 @@ public partial class TacticalCamera : Node3D
     private float _targetDistance = 28f;
     private float _trauma;
     private readonly Random _rng = new();
+    private AudioListener3D _listener = null!;
 
     public override void _Ready()
     {
         Camera = new Camera3D { Fov = 45f, Near = 0.3f, Far = 400f, Current = true };
         AddChild(Camera);
+        // Ears hover above the action, not up at the camera: distant fights sound distant.
+        _listener = new AudioListener3D();
+        AddChild(_listener);
+        _listener.MakeCurrent();
         UpdateTransform();
     }
 
@@ -104,6 +109,8 @@ public partial class TacticalCamera : Node3D
 
         Camera.GlobalPosition = _focus + offset + shake;
         Camera.LookAt(_focus + Vector3.Up * 0.5f, Vector3.Up);
+        _listener.GlobalTransform = new Transform3D(Camera.GlobalTransform.Basis, _focus + Vector3.Up * 8f);
+        Core.Sfx.ListenerPosition = _focus;
     }
 
     private float Rand() => (float)(_rng.NextDouble() * 2.0 - 1.0);

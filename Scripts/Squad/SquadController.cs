@@ -9,16 +9,21 @@ using DisposableHeroes.World;
 namespace DisposableHeroes.Squad;
 
 /// <summary>
-/// Turns player input into squad orders.
-///   LMB ground: move selected teams (column, then wedge)  ·  LMB enemy: focus fire
-///   LMB squadmate: select his team  ·  LMB drag: box-select teams  ·  RMB hold: fire at cursor
-///   1 / 2 / TAB: select team A / team B / everyone
+/// Turns player input into squad orders. One button moves, one button shoots:
+///   LMB tap: move selected teams there (column, then wedge)
+///   LMB hold: steer: the column keeps heading for the cursor while the button is down
+///   RMB hold: selected soldiers fire where the cursor points (works while moving)
+///   Selection: 1 / 2 / TAB, the HUD team cards, Shift+click a soldier (adds his team), Shift+drag a box
+/// The team you're controlling only shoots when you fire; the other team returns fire on its own.
+/// (Playtest history: RTS-style select/command split and Ctrl-to-fire felt overcomplicated.)
 /// </summary>
 public partial class SquadController : Node3D
 {
     private const float DragThreshold = 10f;
+    private const float SteerInterval = 0.12f;     // how often a held move button updates the goal
+    private const float SteerMinChange = 0.8f;     // metres the cursor must move before the goal changes
     private static readonly Color MoveColor = new(0.95f, 0.85f, 0.35f);
-    private static readonly Color AttackColor = new(1f, 0.25f, 0.2f);
+    private static readonly Color CoverColor = new(0.35f, 1f, 0.45f);   // "they'll hide behind that"
 
     public List<Fireteam> Teams { get; } = new();
     public List<Unit> Soldiers { get; } = new();
@@ -29,10 +34,16 @@ public partial class SquadController : Node3D
     private readonly HashSet<Fireteam> _selected = new();
     private readonly List<ColumnMovement> _orders = new();
     private TacticalCamera _camera = null!;
-    private bool _mouseDown;
+    private bool _selectGesture;   // Shift+LMB: selecting, not moving
     private Vector2 _dragStart;
+    private bool _steering;        // LMB held: moving toward the cursor
+    private ColumnMovement? _steeredOrder;
+    private Vector3 _lastSteerGoal;
+    private float _steerTimer;
     private bool _holdingFire;
 
+    /// <summary>Dev/test only: every soldier fires on his own (stands in for a player holding fire in headless runs).</summary>
+    public bool DevEveryoneAutoFires { get; set; }
     public void Setup(IReadOnlyList<Unit> soldiers, TacticalCamera camera)
     {
         _camera = camera;
@@ -99,53 +110,50 @@ public partial class SquadController : Node3D
 
         switch (e)
         {
+            // LMB: move. Tap = go there; hold = keep steering toward the cursor.
+            // Shift+LMB is the selection gesture instead (click a soldier, or drag a box).
             case InputEventMouseButton { ButtonIndex: MouseButton.Left } mb:
                 if (mb.Pressed)
                 {
-                    _mouseDown = true;
+                    _selectGesture = mb.ShiftPressed;
                     _dragStart = mb.Position;
+                    if (!_selectGesture) StartSteering(mb.Position);
                 }
-                else if (_mouseDown)
+                else if (_selectGesture)
                 {
-                    _mouseDown = false;
+                    _selectGesture = false;
                     if (DragRect is Rect2 rect) BoxSelect(rect);
-                    else Click(mb.Position);
+                    else ClickSelect(mb.Position);
                     DragRect = null;
+                }
+                else
+                {
+                    _steering = false;
                 }
                 break;
 
+            // RMB: fire while held.
             case InputEventMouseButton { ButtonIndex: MouseButton.Right } rb:
                 _holdingFire = rb.Pressed;
                 break;
 
-            case InputEventMouseMotion mm when _mouseDown:
+            case InputEventMouseMotion mm when _selectGesture:
                 if (mm.Position.DistanceTo(_dragStart) > DragThreshold)
                     DragRect = new Rect2(_dragStart, mm.Position - _dragStart).Abs();
                 break;
         }
     }
 
-    private void Click(Vector2 screenPos)
+    /// <summary>Adds the clicked soldier's team to the selection.</summary>
+    private void ClickSelect(Vector2 screenPos)
     {
-        uint mask = PhysicsLayers.World | PhysicsLayers.Squad | PhysicsLayers.Enemies;
-        if (!_camera.Pick(screenPos, mask, out Vector3 point, out GodotObject? hit)) return;
-
-        if (hit is Unit unit && unit.IsAlive)
-        {
-            if (unit.Faction == Faction.Squad)
-            {
-                if (TeamOf(unit) is Fireteam team) SelectTeam(Teams.IndexOf(team));
-            }
-            else
-            {
-                FocusFire(unit);
-            }
-            return;
-        }
-
-        IssueMove(point);
+        if (!_camera.Pick(screenPos, PhysicsLayers.World | PhysicsLayers.Squad, out _, out GodotObject? hit)) return;
+        if (hit is not Unit { IsAlive: true, Faction: Faction.Squad } unit || TeamOf(unit) is not Fireteam team) return;
+        _selected.Add(team);
+        RefreshRings();
     }
 
+    /// <summary>Selects every team with a living soldier inside the box (replaces the selection).</summary>
     private void BoxSelect(Rect2 rect)
     {
         var hitTeams = Teams.Where(t => t.Alive.Any(u =>
@@ -158,18 +166,62 @@ public partial class SquadController : Node3D
 
     // ---- Orders ----
 
-    public void IssueMove(Vector3 point)
+    private bool GroundUnderCursor(Vector2 screenPos, out Vector3 point) =>
+        _camera.Pick(screenPos, PhysicsLayers.World, out point, out _);
+
+    private void StartSteering(Vector2 screenPos)
+    {
+        if (GroundUnderCursor(screenPos, out Vector3 point)) BeginSteer(point, followMouse: true);
+    }
+
+    /// <summary>
+    /// Starts a move that can then be steered with <see cref="SteerTo"/>. With <paramref name="followMouse"/>
+    /// the goal tracks the cursor until the move button is released (dev tests steer by hand instead).
+    /// </summary>
+    public void BeginSteer(Vector3 point, bool followMouse = false)
+    {
+        _steeredOrder = IssueMove(point);
+        _steering = followMouse && _steeredOrder != null;
+        _lastSteerGoal = point;
+        _steerTimer = SteerInterval;
+    }
+
+    /// <summary>Points the steered column at a new goal (ignores tiny changes).</summary>
+    public void SteerTo(Vector3 point)
+    {
+        if (point.DistanceTo(_lastSteerGoal) < SteerMinChange) return;
+        _lastSteerGoal = point;
+        // The column finished (everyone arrived) while the button was still down: start a fresh one.
+        if (_steeredOrder == null || _steeredOrder.IsFinished) _steeredOrder = IssueMove(point, marker: false);
+        else _steeredOrder.Redirect(point);
+    }
+
+    /// <summary>While the move button is held, keep pointing the same column at the cursor.</summary>
+    private void UpdateSteering(float dt)
+    {
+        if (!_steering) return;
+        _steerTimer -= dt;
+        if (_steerTimer > 0f) return;
+        _steerTimer = SteerInterval;
+
+        if (GroundUnderCursor(GetViewport().GetMousePosition(), out Vector3 point)) SteerTo(point);
+    }
+
+    /// <summary>Sends the selected soldiers to <paramref name="point"/> as one column. Returns the order, or null if nobody is selected.</summary>
+    public ColumnMovement? IssueMove(Vector3 point, bool marker = true)
     {
         var units = SelectedSoldiers.ToList();
-        if (units.Count == 0) return;
+        if (units.Count == 0) return null;
 
         foreach (var order in _orders)
             foreach (var u in units)
                 if (order.Contains(u)) order.Remove(u);
 
-        _orders.Add(new ColumnMovement(units, point));
-        FxManager.Current?.OrderMarker(point, MoveColor);
+        var column = new ColumnMovement(units, point);
+        _orders.Add(column);
+        if (marker) FxManager.Current?.OrderMarker(point, column.TakingCover ? CoverColor : MoveColor);
         _camera.Following = true;
+        return column;
     }
 
     public void IssueMoveAll(Vector3 point)
@@ -177,41 +229,37 @@ public partial class SquadController : Node3D
         SelectAll();
         IssueMove(point);
     }
-
-    private void FocusFire(Unit enemy)
-    {
-        foreach (var u in SelectedSoldiers)
-            if (u.GetNodeOrNull<SoldierBrain>("Brain") is SoldierBrain brain)
-                brain.FocusTarget = enemy;
-        FxManager.Current?.OrderMarker(enemy.GlobalPosition, AttackColor);
-    }
-
     public override void _PhysicsProcess(double delta)
     {
+        UpdateSteering((float)delta);
+
         foreach (var order in _orders) order.Update();
         _orders.RemoveAll(o => o.IsFinished);
 
         // Drop wiped-out teams from the selection.
         if (_selected.RemoveWhere(t => t.IsWipedOut) > 0 && _selected.Count == 0) SelectAll();
 
-        UpdateForcedFire();
+        UpdateFire();
     }
 
-    private void UpdateForcedFire()
+    /// <summary>Selected soldiers fire where the player points (only while RMB is held); the rest fend for themselves.</summary>
+    private void UpdateFire()
     {
         Vector3? aim = null;
         if (_holdingFire)
         {
             Vector2 mouse = GetViewport().GetMousePosition();
             if (_camera.Pick(mouse, PhysicsLayers.World | PhysicsLayers.Enemies, out Vector3 p, out GodotObject? hit))
-                aim = hit is Unit u ? u.CenterMass : p + Vector3.Up * 0.9f;
+                aim = hit is Unit { VisibleToPlayer: true } u ? u.CenterMass : p + Vector3.Up * 0.9f;
         }
 
         var selected = new HashSet<Unit>(SelectedSoldiers);
         foreach (var s in Soldiers)
         {
             if (s.GetNodeOrNull<SoldierBrain>("Brain") is not SoldierBrain brain) continue;
-            brain.ForcedFirePoint = selected.Contains(s) ? aim : null;
+            bool controlled = selected.Contains(s);
+            brain.ForcedFirePoint = controlled ? aim : null;
+            brain.AutoFire = !controlled || DevEveryoneAutoFires;
         }
     }
 }

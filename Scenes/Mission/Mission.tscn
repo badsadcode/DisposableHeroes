@@ -8,12 +8,24 @@
 [ext_resource type="Script" path="res://Scripts/World/TacticalCamera.cs" id="6_camera"]
 [ext_resource type="Script" path="res://Scripts/Squad/SquadController.cs" id="7_squad"]
 [ext_resource type="Script" path="res://Scripts/UI/Hud.cs" id="8_hud"]
+[ext_resource type="Script" path="res://Scripts/Combat/CoverSystem.cs" id="9_cover"]
+[ext_resource type="Script" path="res://Scripts/Missions/FogOfWar.cs" id="10_fog"]
+[ext_resource type="Script" path="res://Scripts/Missions/FeedbackDirector.cs" id="11_feedback"]
 
 [node name="Mission" type="Node3D"]
 script = ExtResource("1_mission")
 LevelScene = ExtResource("2_level")
 SoldierScene = ExtResource("3_soldier")
 EnemyScene = ExtResource("4_enemy")
+
+[node name="Cover" type="Node" parent="."]
+script = ExtResource("9_cover")
+
+[node name="FogOfWar" type="Node" parent="."]
+script = ExtResource("10_fog")
+
+[node name="Feedback" type="Node" parent="."]
+script = ExtResource("11_feedback")
 
 [node name="Fx" type="Node3D" parent="."]
 script = ExtResource("5_fx")

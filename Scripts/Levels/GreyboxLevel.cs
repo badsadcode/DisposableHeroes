@@ -1,18 +1,21 @@
 using Godot;
 using DisposableHeroes.Combat;
+using DisposableHeroes.World;
 
 namespace DisposableHeroes.Levels;
 
 /// <summary>
 /// Milestone 1 test ground, generated in code: a flat 100x100 m field with rock clusters, a walled
-/// village, sandbag outposts and tall "jungle" blocks that cut sightlines.
+/// village, sandbag outposts and patches of jungle foliage that cut sightlines.
 /// THROWAWAY: real levels will be authored scenes using the same markers (see Level).
 /// Layout: squad lands in the south (+Z), enemies hold the village and outposts to the north (-Z).
 /// </summary>
 public partial class GreyboxLevel : Level
 {
     private Node3D _nav = null!;
-    private StandardMaterial3D _rock = null!, _wall = null!, _sandbag = null!, _jungle = null!;
+    private Node3D _foliage = null!;
+    private StandardMaterial3D _rock = null!, _wall = null!, _sandbag = null!;
+    private readonly RandomNumberGenerator _rng = new() { Seed = 7 };
 
     protected override void BuildContent()
     {
@@ -24,7 +27,9 @@ public partial class GreyboxLevel : Level
         _rock = Mat(new Color(0.42f, 0.42f, 0.40f));
         _wall = Mat(new Color(0.62f, 0.52f, 0.38f));
         _sandbag = Mat(new Color(0.55f, 0.50f, 0.34f));
-        _jungle = Mat(new Color(0.16f, 0.32f, 0.14f));
+
+        _foliage = new Node3D { Name = "Foliage" }; // NOT under Navigation: bushes never block movement
+        AddChild(_foliage);
 
         BuildGround();
 
@@ -50,14 +55,19 @@ public partial class GreyboxLevel : Level
         Rock(new Vector3(-32f, 0f, 4f), 3.2f, 5f);
         Rock(new Vector3(-3f, 0f, 9f), 1.4f, 60f);
 
-        // Tall jungle clumps: the stand-in for foliage until Milestone 2.
-        Jungle(new Vector3(-18f, 0f, 6f), new Vector3(6f, 3.5f, 4f));
-        Jungle(new Vector3(20f, 0f, 9f), new Vector3(5f, 3.5f, 5f));
-        Jungle(new Vector3(-30f, 0f, -26f), new Vector3(8f, 3.5f, 6f));
-        Jungle(new Vector3(32f, 0f, -24f), new Vector3(6f, 3.5f, 8f));
-        Jungle(new Vector3(6f, 0f, -20f), new Vector3(4f, 3.5f, 4f));
-        Jungle(new Vector3(-36f, 0f, 30f), new Vector3(7f, 3.5f, 6f));
-        Jungle(new Vector3(36f, 0f, 32f), new Vector3(6f, 3.5f, 7f));
+        // Dense jungle patches: hide in them, get ambushed from them, shoot them to pieces.
+        JunglePatch(new Vector3(-18f, 0f, 6f), 7f, 14);
+        JunglePatch(new Vector3(20f, 0f, 9f), 6f, 12);
+        JunglePatch(new Vector3(-30f, 0f, -24f), 9f, 18);
+        JunglePatch(new Vector3(32f, 0f, -22f), 8f, 16);
+        JunglePatch(new Vector3(7f, 0f, -21f), 5f, 9);
+        JunglePatch(new Vector3(-36f, 0f, 30f), 8f, 14);
+        JunglePatch(new Vector3(36f, 0f, 32f), 8f, 14);
+        JunglePatch(new Vector3(-8f, 0f, -14f), 5f, 8);
+        JunglePatch(new Vector3(24f, 0f, -36f), 7f, 12);
+        JunglePatch(new Vector3(-24f, 0f, 24f), 6f, 10);
+        JunglePatch(new Vector3(10f, 0f, 30f), 5f, 8);
+        ScatterBushes(70);
 
         BuildMarkers();
     }
@@ -157,7 +167,10 @@ public partial class GreyboxLevel : Level
         };
         body.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = size } });
         if (mat != null)
+        {
             body.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = size }, MaterialOverride = mat });
+            body.AddToGroup(CoverSystem.CoverGroup); // visible solid obstacles give cover
+        }
         _nav.AddChild(body);
     }
 
@@ -166,7 +179,32 @@ public partial class GreyboxLevel : Level
     private void Rock(Vector3 pos, float size, float yaw) =>
         Block(pos, new Vector3(size, size * 0.8f, size * 1.2f), _rock, yaw);
 
-    private void Jungle(Vector3 pos, Vector3 size) => Block(pos, size, _jungle);
+    /// <summary>A cluster of foliage clumps around <paramref name="center"/>.</summary>
+    private void JunglePatch(Vector3 center, float radius, int clumps)
+    {
+        for (int i = 0; i < clumps; i++)
+        {
+            float a = _rng.RandfRange(0f, Mathf.Tau);
+            float d = Mathf.Sqrt(_rng.Randf()) * radius;
+            AddClump(center + new Vector3(Mathf.Cos(a) * d, 0f, Mathf.Sin(a) * d), _rng.RandfRange(0.9f, 1.6f));
+        }
+    }
+
+    /// <summary>Lone bushes across the map, kept off the landing zone.</summary>
+    private void ScatterBushes(int count)
+    {
+        Vector3 landing = new(0f, 0f, 40f);
+        for (int placed = 0, tries = 0; placed < count && tries < count * 10; tries++)
+        {
+            var p = new Vector3(_rng.RandfRange(-HalfExtent + 3f, HalfExtent - 3f), 0f, _rng.RandfRange(-HalfExtent + 3f, HalfExtent - 3f));
+            if (p.DistanceTo(landing) < 9f) continue;
+            AddClump(p, _rng.RandfRange(0.7f, 1.2f));
+            placed++;
+        }
+    }
+
+    private void AddClump(Vector3 pos, float radius) =>
+        _foliage.AddChild(FoliageClump.Create(pos, radius, _rng.RandfRange(1.7f, 2.4f), _rng));
 
     private void Hut(Vector3 center, float width, float depth, bool doorSouth)
     {

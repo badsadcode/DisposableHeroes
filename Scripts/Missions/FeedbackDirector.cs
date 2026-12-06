@@ -1,0 +1,60 @@
+using Godot;
+using DisposableHeroes.Combat;
+using DisposableHeroes.Core;
+using DisposableHeroes.Units;
+using DisposableHeroes.World;
+
+namespace DisposableHeroes.Missions;
+
+/// <summary>
+/// Game-feel reactions to combat events, kept in one place so they're easy to tune:
+///   · a squad kill: a few frames of hit-stop and a small camera kick
+///   · a squad soldier dies: a heavier camera jolt
+/// </summary>
+public partial class FeedbackDirector : Node
+{
+    [Export] public float KillHitStopSeconds { get; set; } = 0.045f;
+    [Export] public float KillTrauma { get; set; } = 0.12f;
+    [Export] public float SquadDeathTrauma { get; set; } = 0.45f;
+
+    public TacticalCamera? Camera { get; set; }
+
+    private bool _hitStopActive;
+
+    public override void _Ready() => EventBus.Instance.UnitDied += OnUnitDied;
+
+    public override void _ExitTree()
+    {
+        if (EventBus.Instance != null) EventBus.Instance.UnitDied -= OnUnitDied;
+        Engine.TimeScale = 1.0; // never leave the game in slow motion
+    }
+
+    private void OnUnitDied(Unit unit, DamageInfo info)
+    {
+        if (unit.Faction == Faction.Squad)
+        {
+            Camera?.AddTrauma(SquadDeathTrauma);
+            return;
+        }
+        if (info.Source is Unit { Faction: Faction.Squad })
+        {
+            Camera?.AddTrauma(KillTrauma);
+            HitStop(KillHitStopSeconds);
+        }
+    }
+
+    private void HitStop(float seconds)
+    {
+        if (_hitStopActive) return;
+        _hitStopActive = true;
+        CombatStats.HitStops++;
+        Engine.TimeScale = 0.05;
+        // A real-time timer: it must tick while game time is nearly frozen.
+        GetTree().CreateTimer(seconds, processAlways: true, processInPhysics: false, ignoreTimeScale: true)
+            .Timeout += () =>
+            {
+                Engine.TimeScale = 1.0;
+                _hitStopActive = false;
+            };
+    }
+}

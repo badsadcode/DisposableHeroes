@@ -4,16 +4,19 @@
 [ext_resource type="Script" path="res://Scripts/Units/Health.cs" id="2_health"]
 [ext_resource type="Script" path="res://Scripts/Combat/Weapon.cs" id="3_weapon"]
 [ext_resource type="Resource" path="res://Data/Weapons/Rifle.tres" id="4_rifle"]
+[ext_resource type="Material" path="res://Materials/Xray_Squad.tres" id="5_xray"]
 
 [sub_resource type="CapsuleShape3D" id="Shape_body"]
 radius = 0.4
 height = 1.6
 
 [sub_resource type="StandardMaterial3D" id="Mat_uniform"]
+next_pass = ExtResource("5_xray")
 albedo_color = Color(0.31, 0.37, 0.2, 1)
 roughness = 0.75
 
 [sub_resource type="StandardMaterial3D" id="Mat_skin"]
+next_pass = ExtResource("5_xray")
 albedo_color = Color(0.93, 0.74, 0.6, 1)
 roughness = 0.6
 

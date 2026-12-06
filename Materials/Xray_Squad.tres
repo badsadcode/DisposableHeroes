@@ -1,0 +1,8 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://Shaders/xray_silhouette.gdshader" id="1_xray"]
+
+[resource]
+render_priority = 1
+shader = ExtResource("1_xray")
+shader_parameter/silhouette_color = Color(1, 0.8, 0.3, 0.5)

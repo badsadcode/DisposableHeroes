@@ -48,7 +48,14 @@ fireteams) → next mission, which **starts where the previous one ended**.
 ## 3. Combat
 
 ### 3.1 Lethality
-- Rifle time-to-kill on an unarmoured soldier is about 0.5–1.0 s of sustained fire, the same for both sides.
+- Two difficulties. **Normal** (default): enemies drop in ~3 rifle hits, squad soldiers survive ~7.
+  **Hardcore**: symmetric, ~5 hits both ways (0.5–1.0 s of sustained fire). Playtest: with symmetric numbers, enemies
+  in cover felt like bullet sponges while the squad melted, so symmetric became the hardcore option.
+- Both sides see exactly as far (one shared sight range, also used by fog of war): nobody can be shot by an enemy
+  they can't see or shoot back at.
+- Cover only protects when the obstacle is physically between shooter and target.
+- Rifles never reload (bottomless magazine): hold fire and the squad keeps shooting. Reloads are reserved for
+  heavy weapons, with a visible indicator.
 - No regenerating health. Medkits are rare and placed on purpose.
 - Explosions are the great equaliser: they kill in the core radius and maim at the edge. Friendly fire is always on,
   and it is readable: grenade arcs and blast radii are shown.
@@ -65,24 +72,30 @@ Dense jungle is not decoration. It is the main tactical variable.
 ### 3.3 Controls (default; to be playtested)
 | Input | Action |
 | --- | --- |
-| LMB on ground | Move selected fireteam (path + formation) |
-| LMB on enemy | Focus fire on that enemy |
-| RMB hold | Fire at cursor (selected team); others keep auto-fire |
+| LMB tap | Move selected fireteam there (path + formation) |
+| LMB hold | Steer: the fireteam keeps heading for the cursor |
+| RMB hold | Fire where the cursor points (selected team), also while moving |
+| Shift+click / Shift+drag | Add a soldier's team / box-select teams |
 | G / MMB | Grenade, with arc + radius preview while held, released to throw |
 | R | Rocket (if carried) |
 | 1 / 2 / TAB | Select fireteam A / fireteam B / everyone |
-| Drag LMB | Box select |
 | Q / E | Rotate camera; F = interact (vehicles, hostages) |
 | Wheel | Zoom; Space = recentre camera |
 
-Soldiers who aren't selected **return fire automatically** at enemies they can see. The player directs the fight
-and doesn't have to micromanage every trigger.
+The team you control shoots **only when you fire** (playtest: automatic fire on it was confusing). The team you
+aren't controlling **returns fire automatically**, so it isn't massacred while your attention is elsewhere.
 
 ### 3.4 Movement
 - Navmesh pathfinding (`NavigationRegion3D` + `NavigationAgent3D`), re-baked locally when obstacles are destroyed.
 - **Follow-the-leader:** the fireteam walks in a column behind its leader along the path and fans into a
   formation (oriented along the direction of travel) when it arrives or gets into contact.
-- Soldiers prefer to stop in cover (behind logs, rocks, walls) when a destination is near any.
+- **"Hide behind that"** is one click: a move order placed right next to a wall, rock or sandbags (green ring) lines
+  the squad up along that obstacle on the clicked side, hidden from the far side, instead of the wedge.
+  In the open, wedge slots still snap to cover within a couple of metres.
+- **Same side of the wall, always:** a soldier's final spot is rejected if a wall stands on the straight line
+  between it and the point the player chose, or if reaching it means a long walk round an obstacle. He tucks in
+  behind the point man instead. (Playtest: soldiers sent into a hut ended up outside its wall; one took "his" slot
+  the long way round, alone, and died.)
 
 ### 3.5 Enemies
 Small, readable behaviours, not a simulation:
