@@ -1,0 +1,14 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Combat/WeaponData.cs" id="1_wd"]
+
+[resource]
+script = ExtResource("1_wd")
+DisplayName = "Service Rifle"
+Damage = 20.0
+FireInterval = 0.14
+Range = 32.0
+SpreadDegrees = 2.0
+MagazineSize = 24
+ReloadSeconds = 1.6
+NoiseRadius = 34.0

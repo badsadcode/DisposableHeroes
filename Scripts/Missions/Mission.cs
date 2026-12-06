@@ -1,0 +1,170 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Godot;
+using DisposableHeroes.Combat;
+using DisposableHeroes.Core;
+using DisposableHeroes.Levels;
+using DisposableHeroes.Squad;
+using DisposableHeroes.UI;
+using DisposableHeroes.Units;
+using DisposableHeroes.World;
+
+namespace DisposableHeroes.Missions;
+
+/// <summary>
+/// Runs one mission: loads the level, spawns squad and enemies, wires camera/controls/HUD,
+/// and decides win or loss. Milestone 1 rule: kill every enemy to win; lose the whole squad to lose.
+/// Objectives become placeable components in later milestones.
+/// </summary>
+public partial class Mission : Node3D
+{
+    [Export] public PackedScene LevelScene { get; set; } = null!;
+    [Export] public PackedScene SoldierScene { get; set; } = null!;
+    [Export] public PackedScene EnemyScene { get; set; } = null!;
+    [Export] public int SquadSize { get; set; } = 6;
+
+    public event Action? RestartRequested;
+
+    private Level _level = null!;
+    private TacticalCamera _camera = null!;
+    private SquadController _squad = null!;
+    private Hud _hud = null!;
+    private readonly List<Unit> _soldiers = new();
+    private readonly List<Unit> _enemies = new();
+    private bool _ended;
+    private float _time;
+    private bool _devAdvanced, _devShotTaken;
+    private int _hitsTakenBySquad, _hitsTakenByEnemies;
+
+    public override void _Ready()
+    {
+        _camera = GetNode<TacticalCamera>("Camera");
+        _squad = GetNode<SquadController>("Squad");
+        _hud = GetNode<Hud>("Hud");
+
+        _level = LevelScene.Instantiate<Level>();
+        AddChild(_level);
+        MoveChild(_level, 0);
+        _level.Prepare();
+
+        SpawnSquad();
+        SpawnEnemies();
+
+        _squad.Setup(_soldiers, _camera);
+        _camera.MapHalfExtent = _level.HalfExtent - 4f;
+        _camera.FollowTarget = _squad.SelectedCentroid;
+        _camera.SnapTo(_level.SquadSpawn);
+        _hud.Bind(_squad);
+
+        EventBus.Instance.UnitDied += OnUnitDied;
+        EventBus.Instance.UnitDamaged += OnUnitDamaged;
+        GD.Print($"[DH] Mission started: {_soldiers.Count} soldiers vs {_enemies.Count} enemies");
+    }
+
+    public override void _ExitTree()
+    {
+        if (EventBus.Instance == null) return;
+        EventBus.Instance.UnitDied -= OnUnitDied;
+        EventBus.Instance.UnitDamaged -= OnUnitDamaged;
+    }
+
+    private void SpawnSquad()
+    {
+        var names = NameGenerator.Pick(SquadSize);
+        for (int i = 0; i < SquadSize; i++)
+        {
+            var s = SoldierScene.Instantiate<Unit>();
+            s.DisplayName = names[i];
+            s.Name = $"Soldier_{names[i]}";
+            Vector3 offset = new((i % 2 == 0 ? -1f : 1f) * 0.9f, 0f, (i / 2) * 1.6f);
+            s.Position = _level.SquadSpawn + offset;
+            AddChild(s);
+            s.Rotation = new Vector3(0f, 0f, 0f); // face north (-Z), toward the enemy
+            _soldiers.Add(s);
+        }
+    }
+
+    private void SpawnEnemies()
+    {
+        int n = 0;
+        foreach (var spawn in _level.EnemySpawns)
+        {
+            var e = EnemyScene.Instantiate<Unit>();
+            e.DisplayName = $"Junta #{++n}";
+            e.Name = $"Enemy_{n}";
+            e.Position = spawn.Position;
+            AddChild(e);
+            e.Rotation = new Vector3(0f, (float)GD.RandRange(0.0, Mathf.Tau), 0f);
+            e.GetNode<EnemyBrain>("Brain").SetPatrol(spawn.Patrol);
+            _enemies.Add(e);
+        }
+    }
+
+    public override void _UnhandledInput(InputEvent e)
+    {
+        if (e.IsActionPressed("restart_mission"))
+            RestartRequested?.Invoke();
+    }
+
+    private void OnUnitDamaged(Unit unit, DamageInfo info)
+    {
+        if (unit.Faction == Faction.Squad) _hitsTakenBySquad++;
+        else _hitsTakenByEnemies++;
+    }
+
+    private void OnUnitDied(Unit unit, DamageInfo info)
+    {
+        string killer = info.Source is Unit u ? u.DisplayName : "?";
+        GD.Print($"[DH] {_time:0.0}s  {unit.DisplayName} ({unit.Faction}) killed by {killer}");
+
+        if (_ended) return;
+        if (_enemies.All(x => !x.IsAlive)) End(victory: true);
+        else if (_soldiers.All(x => !x.IsAlive)) End(victory: false);
+    }
+
+    private void End(bool victory)
+    {
+        _ended = true;
+        int survivors = _soldiers.Count(s => s.IsAlive);
+        _hud.ShowMessage(victory
+            ? $"AREA CLEAR\n{survivors}/{_soldiers.Count} soldiers made it.   [F5] restart"
+            : "SQUAD WIPED OUT\nHQ is already drafting the invoice.   [F5] restart");
+        GD.Print($"[DH] Mission {(victory ? "WON" : "LOST")} at {_time:0.0}s, survivors {survivors}/{_soldiers.Count}");
+    }
+
+    public override void _Process(double delta)
+    {
+        _time += (float)delta;
+        RunDevHooks();
+    }
+
+    private void RunDevHooks()
+    {
+        if (DevOptions.AutoAdvance && !_devAdvanced && _time > 0.5f && _level.DevAdvanceTarget is Vector3 target)
+        {
+            _devAdvanced = true;
+            _squad.IssueMoveAll(target);
+        }
+
+        if (DevOptions.ScreenshotPath is string path && !_devShotTaken && _time > DevOptions.ScreenshotDelay)
+        {
+            _devShotTaken = true;
+            var img = GetViewport().GetTexture().GetImage();
+            img.SavePng(path);
+            GD.Print($"[DH] Screenshot saved: {path}");
+            if (DevOptions.QuitAfter < 0f) QuitWithSummary();
+        }
+
+        if (DevOptions.QuitAfter > 0f && _time > DevOptions.QuitAfter)
+            QuitWithSummary();
+    }
+
+    private void QuitWithSummary()
+    {
+        GD.Print($"[DH] Summary at {_time:0.0}s: soldiers alive {_soldiers.Count(s => s.IsAlive)}/{_soldiers.Count}, " +
+                 $"enemies alive {_enemies.Count(e => e.IsAlive)}/{_enemies.Count}, " +
+                 $"hits taken: squad {_hitsTakenBySquad}, enemies {_hitsTakenByEnemies}");
+        GetTree().Quit();
+    }
+}
