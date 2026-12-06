@@ -68,6 +68,10 @@ select_all={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":4194306)]
 }
+throw_grenade={
+"deadzone": 0.2,
+"events": [Object(InputEventKey,"physical_keycode":71)]
+}
 restart_mission={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":4194336)]
@@ -85,4 +89,5 @@ restart_mission={
 
 renderer/rendering_method="forward_plus"
 anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/use_taa=true
 lights_and_shadows/directional_shadow/size=4096

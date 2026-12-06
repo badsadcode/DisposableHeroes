@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using DisposableHeroes.Combat;
+using DisposableHeroes.Core;
 using DisposableHeroes.Fx;
 using DisposableHeroes.Units;
 using DisposableHeroes.World;
@@ -13,6 +14,7 @@ namespace DisposableHeroes.Squad;
 ///   LMB tap: move selected teams there (column, then wedge)
 ///   LMB hold: steer: the column keeps heading for the cursor while the button is down
 ///   RMB hold: selected soldiers fire where the cursor points (works while moving)
+///   G hold: aim a grenade (arc + blast radius, red if squadmates are in it); release: throw
 ///   Selection: 1 / 2 / TAB, the HUD team cards, Shift+click a soldier (adds his team), Shift+drag a box
 /// The team you're controlling only shoots when you fire; the other team returns fire on its own.
 /// (Playtest history: RTS-style select/command split and Ctrl-to-fire felt overcomplicated.)
@@ -44,6 +46,19 @@ public partial class SquadController : Node3D
 
     /// <summary>Dev/test only: every soldier fires on his own (stands in for a player holding fire in headless runs).</summary>
     public bool DevEveryoneAutoFires { get; set; }
+
+    /// <summary>Squad-wide grenade supply. Found, not bought (pickups come later).</summary>
+    public int Grenades { get; private set; } = 6;
+
+    private bool _aimingGrenade;
+    private GrenadeAim _grenadeAim = null!;
+
+    public override void _Ready()
+    {
+        _grenadeAim = new GrenadeAim { Name = "GrenadeAim" };
+        AddChild(_grenadeAim);
+    }
+
     public void Setup(IReadOnlyList<Unit> soldiers, TacticalCamera camera)
     {
         _camera = camera;
@@ -107,6 +122,16 @@ public partial class SquadController : Node3D
         if (e.IsActionPressed("select_team_1")) { SelectTeam(0); return; }
         if (e.IsActionPressed("select_team_2")) { SelectTeam(1); return; }
         if (e.IsActionPressed("select_all")) { SelectAll(); return; }
+
+        // G: hold to aim (arc + blast radius), release to throw.
+        if (e.IsActionPressed("throw_grenade")) { _aimingGrenade = Grenades > 0; return; }
+        if (e.IsActionReleased("throw_grenade"))
+        {
+            if (_aimingGrenade) ThrowGrenadeAtCursor();
+            _aimingGrenade = false;
+            _grenadeAim.Hide();
+            return;
+        }
 
         switch (e)
         {
@@ -229,6 +254,54 @@ public partial class SquadController : Node3D
         SelectAll();
         IssueMove(point);
     }
+    public override void _Process(double delta)
+    {
+        if (!_aimingGrenade) return;
+        if (GrenadeThrow(out Unit thrower, out Vector3 from, out Vector3 target))
+            _grenadeAim.Show(from, target, Explosions.Grenade.Radius, Soldiers);
+        else
+            _grenadeAim.Hide();
+    }
+
+    /// <summary>Works out who throws (the selected soldier nearest the target) and where it lands.</summary>
+    private bool GrenadeThrow(out Unit thrower, out Vector3 from, out Vector3 target)
+    {
+        thrower = null!;
+        from = target = Vector3.Zero;
+        if (!_camera.Pick(GetViewport().GetMousePosition(), PhysicsLayers.World | PhysicsLayers.Enemies, out Vector3 aim, out _))
+            return false;
+        Unit? best = null;
+        float bestD = float.MaxValue;
+        foreach (var u in SelectedSoldiers)
+        {
+            float d = u.GlobalPosition.DistanceSquaredTo(aim);
+            if (d < bestD) { bestD = d; best = u; }
+        }
+        if (best == null) return false;
+        thrower = best;
+        from = best.GlobalPosition + Vector3.Up * 1.5f;
+        target = Grenade.ClampTarget(from, new Vector3(aim.X, aim.Y + 0.15f, aim.Z));
+        return true;
+    }
+
+    /// <summary>Throws one grenade along the previewed arc.</summary>
+    public bool ThrowGrenade(Unit thrower, Vector3 from, Vector3 target)
+    {
+        if (Grenades <= 0 || !thrower.IsAlive) return false;
+        Grenades--;
+        CombatStats.GrenadesThrown++;
+        var g = new Grenade { Velocity = Grenade.LaunchVelocity(from, target), Thrower = thrower };
+        GetParent().AddChild(g);
+        g.GlobalPosition = from;
+        return true;
+    }
+
+    private void ThrowGrenadeAtCursor()
+    {
+        if (GrenadeThrow(out Unit thrower, out Vector3 from, out Vector3 target))
+            ThrowGrenade(thrower, from, target);
+    }
+
     public override void _PhysicsProcess(double delta)
     {
         UpdateSteering((float)delta);

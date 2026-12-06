@@ -16,7 +16,7 @@ namespace DisposableHeroes.UI;
 public partial class Hud : CanvasLayer
 {
     private const string Hint =
-        "LMB move (hold to steer)  ·  RMB hold: fire  ·  1 / 2 / TAB teams  ·  SHIFT+click / drag: select  ·  " +
+        "LMB move (hold to steer)  ·  RMB hold: fire  ·  G hold: aim grenade, release: throw  ·  1 / 2 / TAB teams  ·  SHIFT+click / drag: select  ·  " +
         "WASD pan  ·  Q/E rotate  ·  wheel zoom  ·  SPACE follow  ·  F5 restart";
 
     private static readonly Color NormalName = new(0.92f, 0.92f, 0.88f);
@@ -35,6 +35,7 @@ public partial class Hud : CanvasLayer
     private DamageIndicators _indicators = null!;
     private Label _message = null!;
     private Label _fps = null!;
+    private Label _grenades = null!;
     private ColorRect _dragRect = null!;
     private readonly Dictionary<Fireteam, PanelContainer> _teamPanels = new();
     private readonly Dictionary<Unit, Row> _rows = new();
@@ -75,6 +76,13 @@ public partial class Hud : CanvasLayer
 
         for (int i = 0; i < squad.Teams.Count; i++)
             teamsBox.AddChild(BuildTeamPanel(squad.Teams[i], i));
+
+        var supplies = new PanelContainer();
+        _grenades = new Label();
+        _grenades.AddThemeFontSizeOverride("font_size", 16);
+        _grenades.AddThemeColorOverride("font_color", new Color(1f, 0.75f, 0.25f));
+        supplies.AddChild(_grenades);
+        teamsBox.AddChild(supplies);
 
         _message = new Label
         {
@@ -189,6 +197,7 @@ public partial class Hud : CanvasLayer
         }
 
         _fps.Text = $"{Engine.GetFramesPerSecond()} FPS";
+        _grenades.Text = $"[G] GRENADES x{_squad.Grenades}";
     }
 }
 

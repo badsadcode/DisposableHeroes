@@ -25,7 +25,13 @@ public partial class GreyboxLevel : Level
         AddChild(_nav);
 
         _rock = Mat(new Color(0.42f, 0.42f, 0.40f));
-        _wall = Mat(new Color(0.62f, 0.52f, 0.38f));
+        _wall = new StandardMaterial3D
+        {
+            AlbedoTexture = GD.Load<Texture2D>("res://Assets/Textures/Structures/timber_planks_albedo.png"),
+            Uv1Triplanar = true,
+            Uv1Scale = new Vector3(0.45f, 0.45f, 0.45f),
+            Roughness = 0.9f
+        };
         _sandbag = Mat(new Color(0.55f, 0.50f, 0.34f));
 
         _foliage = new Node3D { Name = "Foliage" }; // NOT under Navigation: bushes never block movement
@@ -67,55 +73,35 @@ public partial class GreyboxLevel : Level
         JunglePatch(new Vector3(24f, 0f, -36f), 7f, 12);
         JunglePatch(new Vector3(-24f, 0f, 24f), 6f, 10);
         JunglePatch(new Vector3(10f, 0f, 30f), 5f, 8);
+        // Fuel drums by the enemy positions: shoot them, or throw a grenade, and watch the chain.
+        foreach (var b in new[] { new Vector3(-1f, 0f, -4.5f), new Vector3(0.2f, 0f, -5.2f), new Vector3(15.5f, 0f, -21.5f),
+                                  new Vector3(16.3f, 0f, -22f), new Vector3(-24.5f, 0f, -17f), new Vector3(3.5f, 0f, -36.5f) })
+            _nav.AddChild(ExplosiveBarrel.Create(b));
+
         ScatterBushes(70);
+        JungleDressing.Grass(this, HalfExtent + 15f, 9000, _rng);
+        PlantPalms(30);
 
         BuildMarkers();
     }
 
-    private void BuildLighting()
-    {
-        var sun = new DirectionalLight3D
-        {
-            Name = "Sun",
-            RotationDegrees = new Vector3(-52f, -35f, 0f),
-            LightEnergy = 1.2f,
-            ShadowEnabled = true
-        };
-        AddChild(sun);
-
-        var env = new Godot.Environment
-        {
-            BackgroundMode = Godot.Environment.BGMode.Sky,
-            Sky = new Sky { SkyMaterial = new ProceduralSkyMaterial() },
-            AmbientLightSource = Godot.Environment.AmbientSource.Sky,
-            TonemapMode = Godot.Environment.ToneMapper.Filmic,
-            SsaoEnabled = true
-        };
-        AddChild(new WorldEnvironment { Name = "Environment", Environment = env });
-    }
+    private void BuildLighting() =>
+        AddChild(new LightingRig { Name = "Lighting", Preset = LightingRig.TimeOfDay.Morning });
 
     private void BuildGround()
     {
-        // 2 m checker so movement speed and distances read clearly.
-        var img = Image.CreateEmpty(2, 2, false, Image.Format.Rgb8);
-        img.SetPixel(0, 0, new Color(0.30f, 0.36f, 0.22f));
-        img.SetPixel(1, 1, new Color(0.30f, 0.36f, 0.22f));
-        img.SetPixel(1, 0, new Color(0.27f, 0.33f, 0.20f));
-        img.SetPixel(0, 1, new Color(0.27f, 0.33f, 0.20f));
-        var groundMat = new StandardMaterial3D
-        {
-            AlbedoTexture = ImageTexture.CreateFromImage(img),
-            TextureFilter = BaseMaterial3D.TextureFilterEnum.Nearest,
-            Uv1Triplanar = true,
-            Uv1Scale = new Vector3(0.25f, 0.25f, 0.25f),
-            Roughness = 0.95f
-        };
-
         float size = HalfExtent * 2f;
         var body = new StaticBody3D { Name = "Ground", CollisionLayer = PhysicsLayers.World };
         body.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = new Vector3(size, 1f, size) }, Position = new Vector3(0f, -0.5f, 0f) });
-        body.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(size, 1f, size) }, Position = new Vector3(0f, -0.5f, 0f), MaterialOverride = groundMat });
         _nav.AddChild(body);
+
+        // The visible ground runs well past the playable square so the map edge disappears into the haze.
+        AddChild(new MeshInstance3D
+        {
+            Name = "GroundMesh",
+            Mesh = new PlaneMesh { Size = new Vector2(size * 3f, size * 3f) },
+            MaterialOverride = GroundMaterial.Create(HalfExtent)
+        });
 
         // Invisible boundary walls so nobody leaves the map.
         float h = HalfExtent;
@@ -157,7 +143,11 @@ public partial class GreyboxLevel : Level
     private static StandardMaterial3D Mat(Color c) => new() { AlbedoColor = c, Roughness = 0.9f };
 
     /// <summary>A static box standing on the ground at <paramref name="basePos"/>. Null material = invisible.</summary>
-    private void Block(Vector3 basePos, Vector3 size, StandardMaterial3D? mat, float yawDeg = 0f)
+    private void Block(Vector3 basePos, Vector3 size, StandardMaterial3D? mat, float yawDeg = 0f) =>
+        Block(basePos, size, mat == null ? null : () => new MeshInstance3D { Mesh = new BoxMesh { Size = size }, MaterialOverride = mat }, yawDeg);
+
+    /// <summary>A static box collider standing on the ground with any visual. Null visual = invisible, no cover.</summary>
+    private void Block(Vector3 basePos, Vector3 size, System.Func<Node3D>? visual, float yawDeg)
     {
         var body = new StaticBody3D
         {
@@ -166,9 +156,9 @@ public partial class GreyboxLevel : Level
             RotationDegrees = new Vector3(0f, yawDeg, 0f)
         };
         body.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = size } });
-        if (mat != null)
+        if (visual != null)
         {
-            body.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = size }, MaterialOverride = mat });
+            body.AddChild(visual());
             body.AddToGroup(CoverSystem.CoverGroup); // visible solid obstacles give cover
         }
         _nav.AddChild(body);
@@ -176,8 +166,26 @@ public partial class GreyboxLevel : Level
 
     private void Block(Vector3 basePos, Vector3 size) => Block(basePos, size, _wall);
 
-    private void Rock(Vector3 pos, float size, float yaw) =>
-        Block(pos, new Vector3(size, size * 0.8f, size * 1.2f), _rock, yaw);
+    private void Rock(Vector3 pos, float size, float yaw)
+    {
+        var dims = new Vector3(size, size * 0.8f, size * 1.2f);
+        Block(pos, dims, () => JungleDressing.RockVisual(dims), yaw);
+    }
+
+    /// <summary>Palms along the jungle patches and map edges, kept off the landing zone and out of the village.</summary>
+    private void PlantPalms(int count)
+    {
+        Vector3 landing = new(0f, 0f, 40f);
+        for (int placed = 0, tries = 0; placed < count && tries < count * 20; tries++)
+        {
+            var p = new Vector3(_rng.RandfRange(-HalfExtent + 2f, HalfExtent - 2f), 0f, _rng.RandfRange(-HalfExtent + 2f, HalfExtent - 2f));
+            if (p.DistanceTo(landing) < 10f) continue;
+            if (Mathf.Abs(p.X) < 16f && p.Z > -10f && p.Z < 12f) continue;   // village
+            if (Mathf.Abs(p.Z - 16f) < 2.5f) continue;                        // the long wall
+            JungleDressing.Palm(_nav, p, _rng);
+            placed++;
+        }
+    }
 
     /// <summary>A cluster of foliage clumps around <paramref name="center"/>.</summary>
     private void JunglePatch(Vector3 center, float radius, int clumps)
@@ -206,20 +214,23 @@ public partial class GreyboxLevel : Level
     private void AddClump(Vector3 pos, float radius) =>
         _foliage.AddChild(FoliageClump.Create(pos, radius, _rng.RandfRange(1.7f, 2.4f), _rng));
 
+    /// <summary>A plank hut with a doorway. Its walls are destructible (grenades and barrels tear them down).</summary>
     private void Hut(Vector3 center, float width, float depth, bool doorSouth)
     {
         const float h = 2.6f, t = 0.3f, door = 1.8f;
         float hw = width * 0.5f, hd = depth * 0.5f;
-        Block(center + new Vector3(-hw, 0f, 0f), new Vector3(t, h, depth));
-        Block(center + new Vector3(hw, 0f, 0f), new Vector3(t, h, depth));
+        HutWall(center + new Vector3(-hw, 0f, 0f), new Vector3(t, h, depth));
+        HutWall(center + new Vector3(hw, 0f, 0f), new Vector3(t, h, depth));
 
         float doorZ = doorSouth ? hd : -hd;
         float solidZ = doorSouth ? -hd : hd;
-        Block(center + new Vector3(0f, 0f, solidZ), new Vector3(width, h, t));
+        HutWall(center + new Vector3(0f, 0f, solidZ), new Vector3(width, h, t));
         float side = (width - door) * 0.5f;
-        Block(center + new Vector3(-hw + side * 0.5f, 0f, doorZ), new Vector3(side, h, t));
-        Block(center + new Vector3(hw - side * 0.5f, 0f, doorZ), new Vector3(side, h, t));
+        HutWall(center + new Vector3(-hw + side * 0.5f, 0f, doorZ), new Vector3(side, h, t));
+        HutWall(center + new Vector3(hw - side * 0.5f, 0f, doorZ), new Vector3(side, h, t));
     }
+
+    private void HutWall(Vector3 basePos, Vector3 size) => _nav.AddChild(DestructibleWall.Create(basePos, size, _wall));
 
     private void SandbagArc(Vector3 center)
     {

@@ -4,6 +4,7 @@ using System.Linq;
 using Godot;
 using DisposableHeroes.Combat;
 using DisposableHeroes.Core;
+using DisposableHeroes.Fx;
 using DisposableHeroes.Levels;
 using DisposableHeroes.Squad;
 using DisposableHeroes.UI;
@@ -59,6 +60,7 @@ public partial class Mission : Node3D
         _camera.FollowTarget = _squad.SelectedCentroid;
         _camera.SnapTo(_level.SquadSpawn);
         _hud.Bind(_squad, _camera);
+        ExplosionFx.Prewarm();
 
         EventBus.Instance.UnitDied += OnUnitDied;
         EventBus.Instance.UnitDamaged += OnUnitDamaged;
@@ -136,9 +138,12 @@ public partial class Mission : Node3D
         GD.Print($"[DH] Mission {(victory ? "WON" : "LOST")} at {_time:0.0}s, survivors {survivors}/{_soldiers.Count}");
     }
 
+    private readonly List<float> _frameMs = new();
+
     public override void _Process(double delta)
     {
         _time += (float)delta;
+        if (_time > 3f) _frameMs.Add((float)delta * 1000f); // perf probe for dev runs (skips loading)
         RunDevHooks();
     }
 
@@ -192,8 +197,48 @@ public partial class Mission : Node3D
         GD.Print($"[DH] Order test '{DevOptions.OrderTest}': {ok}/{_soldiers.Count} where they should be");
     }
 
+    private bool _blastDone;
+    private float _worstFrameMs, _frameSum; private int _frameCount;
+
+    private void RunBlastTest()
+    {
+        // Frame-time probe over the blast window (2.4 s - 7 s): what the player feels, not an average.
+        if (_time > 2.4f && _time < 7f)
+        {
+            float ms = (float)GetProcessDeltaTime() * 1000f;
+            _worstFrameMs = Mathf.Max(_worstFrameMs, ms);
+            _frameSum += ms;
+            _frameCount++;
+        }
+        if (_time >= 7f && _frameCount > 0)
+        {
+            GD.Print($"[DH] Blast window frames: worst {_worstFrameMs:0.0} ms, average {_frameSum / _frameCount:0.0} ms over {_frameCount} frames");
+            _frameCount = 0;
+        }
+        if (_blastDone) return;
+        if (DevOptions.BlastTest == "grenade" && _time > 2.5f)
+        {
+            _blastDone = true;
+            var s = _soldiers[0];
+            Vector3 from = s.GlobalPosition + Vector3.Up * 1.5f;
+            _squad.ThrowGrenade(s, from, s.GlobalPosition + new Vector3(0f, 0.15f, -14f));
+            _camera.Following = false;
+            _camera.SnapTo(s.GlobalPosition + new Vector3(0f, 0f, -9f));
+            GD.Print("[DH] Blast test: grenade thrown");
+        }
+        else if (DevOptions.BlastTest == "barrels" && _time > 3f)
+        {
+            _blastDone = true;
+            _camera.Following = false;
+            _camera.SnapTo(new Vector3(0f, 0f, -3f));
+            Explosions.Detonate(this, new Vector3(-1f, 0.6f, -4.5f), Explosions.Barrel, null);
+            GD.Print("[DH] Blast test: barrel detonated");
+        }
+    }
+
     private void RunDevHooks()
     {
+        if (DevOptions.BlastTest != null) RunBlastTest();
         if (DevOptions.OrderTest != null) RunOrderTest();
         if (DevOptions.SteerTest) RunSteerTest((float)GetProcessDeltaTime());
         if (DevOptions.SteerTest && _steerDone && _time > 12f && !_devShotTaken && DevOptions.ScreenshotPath == null)
@@ -229,6 +274,13 @@ public partial class Mission : Node3D
                  $"enemies alive {_enemies.Count(e => e.IsAlive)}/{_enemies.Count}, " +
                  $"hits taken: squad {_hitsTakenBySquad}, enemies {_hitsTakenByEnemies}");
         GD.Print($"[DH] Stats: {CombatStats.Summary()}");
+        if (_frameMs.Count > 0)
+        {
+            _frameMs.Sort();
+            float avg = _frameMs.Sum() / _frameMs.Count;
+            float p99 = _frameMs[(int)(_frameMs.Count * 0.99f)];
+            GD.Print($"[DH] Frames: avg {avg:0.0} ms ({1000f / avg:0} fps), 1% low {1000f / p99:0} fps, worst {_frameMs[^1]:0.0} ms, {_frameMs.Count} frames");
+        }
         GetTree().Quit();
     }
 }

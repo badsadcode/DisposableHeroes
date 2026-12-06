@@ -120,6 +120,75 @@ public partial class CoverSystem : Node
     }
 
     /// <summary>
+    /// A cover point you can FIGHT from: the obstacle blocks a shot at your hips, and from eye height you can
+    /// still see and shoot <paramref name="threatChest"/> (over sandbags, round a corner). The middle of a tall
+    /// wall fails this: it hides you, but you can't fight from it.
+    /// </summary>
+    public bool IsFiringPosition(CoverPoint p, Vector3 threatChest)
+    {
+        if (!Shelters(p, threatChest)) return false; // nothing actually in the way
+        var space = GetViewport().FindWorld3D().DirectSpaceState;
+        var eye = PhysicsRayQueryParameters3D.Create(p.Position + Vector3.Up * 1.45f, threatChest, PhysicsLayers.SolidSightBlockers);
+        return space.IntersectRay(eye).Count == 0;
+    }
+
+    /// <summary>The obstacle really is between <paramref name="threatChest"/> and someone at this point (checked at hip height).</summary>
+    public bool Shelters(CoverPoint p, Vector3 threatChest)
+    {
+        var space = GetViewport().FindWorld3D().DirectSpaceState;
+        var hip = PhysicsRayQueryParameters3D.Create(threatChest, p.Position + Vector3.Up * 0.5f, PhysicsLayers.SolidSightBlockers);
+        return space.IntersectRay(hip).Count > 0;
+    }
+
+    /// <summary>
+    /// Best free firing position near <paramref name="near"/> against <paramref name="threatChest"/>.
+    /// Only the closest few candidates are ray-tested, so this stays cheap.
+    /// </summary>
+    public CoverPoint? FindFiringPosition(Unit unit, Vector3 near, Vector3 threatChest, float searchRadius,
+                                          float minThreatDist, float maxThreatDist)
+    {
+        var candidates = new List<(CoverPoint p, float score)>();
+        foreach (var p in _points)
+        {
+            float d = FlatDistance(p.Position, near);
+            if (d > searchRadius || !IsFreeFor(p, unit) || !Protects(p, threatChest)) continue;
+            float threatDist = FlatDistance(p.Position, threatChest);
+            if (threatDist < minThreatDist || threatDist > maxThreatDist) continue;
+            candidates.Add((p, d + (p.High ? 0.5f : 0f)));
+        }
+        candidates.Sort((a, b) => a.score.CompareTo(b.score));
+        for (int i = 0; i < candidates.Count && i < MaxFiringChecks; i++)
+            if (IsFiringPosition(candidates[i].p, threatChest)) return candidates[i].p;
+        return null;
+    }
+
+    /// <summary>
+    /// Next bound when moving toward <paramref name="toward"/>: free cover within <paramref name="maxStep"/> that is
+    /// at least a few metres closer to it and protects from <paramref name="threat"/> (default: the goal itself,
+    /// i.e. advancing on it). Null = no such cover (move in the open).
+    /// </summary>
+    public CoverPoint? FindHop(Unit unit, Vector3 toward, float maxStep = 12f, Vector3? threat = null)
+    {
+        Vector3 danger = threat ?? toward;
+        Vector3 from = unit.GlobalPosition;
+        float startDist = FlatDistance(from, toward);
+        CoverPoint? best = null;
+        float bestScore = float.MaxValue;
+        foreach (var p in _points)
+        {
+            float step = FlatDistance(p.Position, from);
+            if (step > maxStep || step < 2f || !IsFreeFor(p, unit) || !Protects(p, danger)) continue;
+            float remaining = FlatDistance(p.Position, toward);
+            if (remaining > startDist - 3f) continue; // must actually gain ground
+            float score = step + remaining * 0.5f;
+            if (score < bestScore) { bestScore = score; best = p; }
+        }
+        return best;
+    }
+
+    private const int MaxFiringChecks = 10;
+
+    /// <summary>
     /// "Hide behind that": if <paramref name="clicked"/> is right next to an obstacle, returns up to
     /// <paramref name="count"/> cover points lining that obstacle on the clicked side, nearest first. They all
     /// protect from the far side of the obstacle. Null if the click wasn't next to any cover.

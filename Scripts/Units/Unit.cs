@@ -253,7 +253,11 @@ public partial class Unit : CharacterBody3D, IDamageable
     {
         AddSuppression(0.3f);
         if (VisibleToPlayer || Faction == Faction.Squad)
-            FxManager.Current?.BloodBurst(info.Point, info.Direction, Health.IsDead ? 2.4f : 1f);
+        {
+            float gore = Health.IsDead ? (info.Kind == DamageKind.Explosive ? 4.5f : 2.4f) : (info.Kind == DamageKind.Explosive ? 2f : 1f);
+            FxManager.Current?.BloodBurst(info.Point, info.Direction, gore);
+            FxManager.Current?.Splatter.Spray(info.Point, info.Direction, gore);
+        }
         Sfx.Play3D(Health.IsDead ? SfxId.Death : SfxId.FleshHit, info.Point);
         PunchVisual();
         EventBus.Instance?.RaiseUnitDamaged(this, info);
@@ -279,6 +283,8 @@ public partial class Unit : CharacterBody3D, IDamageable
         CollisionLayer = 0;
         SetSelectionRing(null);
         SetVisibleToPlayer(true); // bodies stay on the map for everyone to see
+        FxManager.Current?.Paint.Splat(GlobalPosition, info.Kind == DamageKind.Explosive ? 1.1f : 0.7f,
+            GroundPaint.Channel.Blood, 0.6f); // the pool he leaves
 
         // Face the shot, then topple backwards along it.
         Vector3 d = info.Direction;

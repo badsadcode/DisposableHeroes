@@ -21,11 +21,27 @@ public partial class FeedbackDirector : Node
 
     private bool _hitStopActive;
 
-    public override void _Ready() => EventBus.Instance.UnitDied += OnUnitDied;
+    public override void _Ready()
+    {
+        EventBus.Instance.UnitDied += OnUnitDied;
+        EventBus.Instance.Explosion += OnExplosion;
+    }
+
+    /// <summary>The camera feels a blast: hard up close, a nudge from across the map.</summary>
+    private void OnExplosion(Vector3 position, float radius)
+    {
+        if (Camera == null) return;
+        float d = position.DistanceTo(Core.Sfx.ListenerPosition);
+        Camera.AddTrauma(Mathf.Clamp(0.75f - d / 45f, 0.08f, 0.75f) * Mathf.Clamp(radius / 5.5f, 0.6f, 1.4f));
+    }
 
     public override void _ExitTree()
     {
-        if (EventBus.Instance != null) EventBus.Instance.UnitDied -= OnUnitDied;
+        if (EventBus.Instance != null)
+        {
+            EventBus.Instance.UnitDied -= OnUnitDied;
+            EventBus.Instance.Explosion -= OnExplosion;
+        }
         Engine.TimeScale = 1.0; // never leave the game in slow motion
     }
 

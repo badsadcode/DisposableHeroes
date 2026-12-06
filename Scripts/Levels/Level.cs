@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Godot;
 using DisposableHeroes.Combat;
+using DisposableHeroes.Core;
 
 namespace DisposableHeroes.Levels;
 
@@ -20,6 +21,12 @@ public partial class Level : Node3D
 {
     [Export] public float HalfExtent { get; set; } = 50f;
 
+    /// <summary>The level being played. Destructibles use it to ask for a navmesh rebake.</summary>
+    public static Level? Current { get; private set; }
+
+    private bool _rebakeQueued;
+    private bool _baking;
+
     public NavigationRegion3D Navigation { get; private set; } = null!;
     public Vector3 SquadSpawn { get; private set; }
     public Vector3? DevAdvanceTarget { get; private set; }
@@ -28,6 +35,7 @@ public partial class Level : Node3D
     /// <summary>Builds content (if procedural), reads markers and bakes the navmesh. Call once, after adding to the tree.</summary>
     public void Prepare()
     {
+        Current = this;
         BuildContent();
         Navigation = GetNode<NavigationRegion3D>("Navigation");
         ReadMarkers();
@@ -72,5 +80,44 @@ public partial class Level : Node3D
         Navigation.BakeNavigationMesh(false); // synchronous: units spawn right after
         GD.Print($"[DH] Navmesh baked: {mesh.GetPolygonCount()} polygons");
         CoverSystem.Current?.RequestGeneration(Navigation.GetNavigationMap());
+    }
+
+    public override void _ExitTree()
+    {
+        if (Current == this) Current = null;
+    }
+
+    /// <summary>
+    /// Something solid was destroyed: re-bake the navmesh (on a worker thread) and then regenerate cover.
+    /// Requests within a short window are merged, so a chain of explosions costs one bake.
+    /// </summary>
+    public void RequestNavigationRebake()
+    {
+        if (_rebakeQueued) return;
+        _rebakeQueued = true;
+        GetTree().CreateTimer(0.3f).Timeout += StartRebake;
+    }
+
+    private void StartRebake()
+    {
+        if (_baking)
+        {
+            GetTree().CreateTimer(0.3f).Timeout += StartRebake; // one already running: try again after it
+            return;
+        }
+        _rebakeQueued = false;
+        _baking = true;
+        Navigation.BakeFinished += OnRebakeFinished;
+        Navigation.BakeNavigationMesh(true);
+    }
+
+    private void OnRebakeFinished()
+    {
+        Navigation.BakeFinished -= OnRebakeFinished;
+        _baking = false;
+        CombatStats.NavRebakes++;
+        GD.Print($"[DH] Navmesh rebaked: {Navigation.NavigationMesh.GetPolygonCount()} polygons");
+        // The new polygons reach the navigation map on its next sync; give it a moment before rebuilding cover.
+        GetTree().CreateTimer(0.25f).Timeout += () => CoverSystem.Current?.RequestGeneration(Navigation.GetNavigationMap());
     }
 }

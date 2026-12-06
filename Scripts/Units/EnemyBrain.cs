@@ -29,7 +29,9 @@ public partial class EnemyBrain : Node
     private const float GiveUpAfter = 5f;
     private const float SuppressiveFireWindow = 1.8f;
     private const float LookAroundTime = 2.5f;
-    private const float CoverSearchRadius = 11f;
+    private const float CoverSearchRadius = 14f;
+    private const float GiveUpWhileHiding = 10f;    // sheltering behind a tall wall: wait longer before going to look
+    private const float InvestigateArriveDistance = 6f;
     private const float FlankAllyRadius = 20f;
     private const float FlankTimeout = 10f;
 
@@ -57,6 +59,14 @@ public partial class EnemyBrain : Node
     private float _lookAroundTimer;
     private bool _flanking;
     private float _flankTimer;
+    private Vector3 _flankGoal;
+    private bool _hiding;        // in cover that hides us but we can't shoot from
+    private Vector3? _compromisedFrom; // got shot here from this position: next reposition hides from THAT
+    private bool _peeking;       // leaning out from hiding cover to fire a burst
+    private float _peekTimer, _peekCooldown;
+    private CoverPoint? _peekHome;
+    private bool _legIsHop;      // the current investigate leg ends at a cover point: pause there
+    private float _hopPause;
 
     public override void _Ready()
     {
@@ -71,6 +81,7 @@ public partial class EnemyBrain : Node
         Unit.Health.Damaged += OnDamaged;
         Unit.Health.Died += _ => StopFlanking();
         EventBus.Instance.ShotFired += OnShotHeard;
+        EventBus.Instance.Explosion += OnExplosionHeard;
         _scanTimer = (float)GD.RandRange(0.0, ScanInterval);
         _home = Unit.GlobalPosition;
         AllBrains.Add(this);
@@ -78,7 +89,11 @@ public partial class EnemyBrain : Node
 
     public override void _ExitTree()
     {
-        if (EventBus.Instance != null) EventBus.Instance.ShotFired -= OnShotHeard;
+        if (EventBus.Instance != null)
+        {
+            EventBus.Instance.ShotFired -= OnShotHeard;
+            EventBus.Instance.Explosion -= OnExplosionHeard;
+        }
         Flankers.Remove(this);
         AllBrains.Remove(this);
     }
@@ -144,14 +159,42 @@ public partial class EnemyBrain : Node
 
     // ---- Investigate ----
 
-    private void BeginInvestigate(Vector3 point)
+    /// <summary>
+    /// Go and look at <paramref name="point"/>, carefully: cover to cover where cover exists, open ground only
+    /// where it doesn't. <paramref name="duckFirst"/>: just got shot by someone unseen, get behind something
+    /// first. (Before: a straight walk toward the gunfire, i.e. into it.)
+    /// </summary>
+    private void BeginInvestigate(Vector3 point, bool duckFirst = false)
     {
         StopFlanking();
         _state = State.Investigate;
         _target = null;
+        _hiding = false;
         _lastKnown = point;
         _lookAroundTimer = LookAroundTime;
-        Unit.MoveTo(point);
+        _hopPause = 0f;
+
+        if (duckFirst && CoverSystem.Current?.FindCover(Unit, Unit.GlobalPosition, point, 8f, 0f, 1000f) is CoverPoint shelter)
+        {
+            GoTo(shelter);
+            _legIsHop = true;
+            return;
+        }
+        NextInvestigateLeg();
+    }
+
+    private void NextInvestigateLeg()
+    {
+        if (CoverSystem.Current?.FindHop(Unit, _lastKnown) is CoverPoint hop)
+        {
+            GoTo(hop);
+            _legIsHop = true;
+        }
+        else
+        {
+            Unit.MoveTo(_lastKnown);
+            _legIsHop = false;
+        }
     }
 
     private void UpdateInvestigate(float dt)
@@ -159,6 +202,26 @@ public partial class EnemyBrain : Node
         Unit.SpeedMultiplier = 0.85f;
         Unit.LookTarget = null;
         if (Unit.HasDestination) return;
+
+        // Reached a bound: crouch there a moment, watching ahead, before the next one.
+        if (_legIsHop)
+        {
+            _legIsHop = false;
+            _hopPause = (float)GD.RandRange(0.6, 1.4);
+        }
+        if (_hopPause > 0f)
+        {
+            _hopPause -= dt;
+            Unit.LookTarget = _lastKnown + Vector3.Up;
+            return;
+        }
+        Vector3 toGoal = _lastKnown - Unit.GlobalPosition;
+        toGoal.Y = 0f;
+        if (toGoal.Length() > InvestigateArriveDistance)
+        {
+            NextInvestigateLeg();
+            return;
+        }
 
         _lookAroundTimer -= dt;
         if (_lookAroundTimer <= 0f)
@@ -178,6 +241,8 @@ public partial class EnemyBrain : Node
         _target = target;
         _lastKnown = target.GlobalPosition;
         _lostSightTimer = 0f;
+        _legIsHop = false;
+        _peeking = false;
 
         if (!fresh) return;
         _reactionTimer = ReactionTime * (float)GD.RandRange(0.8, 1.4);
@@ -205,7 +270,7 @@ public partial class EnemyBrain : Node
         else
         {
             _lostSightTimer += dt;
-            if (_lostSightTimer > GiveUpAfter)
+            if (_lostSightTimer > (_hiding ? GiveUpWhileHiding : GiveUpAfter))
             {
                 BeginInvestigate(_lastKnown);
                 return;
@@ -214,10 +279,12 @@ public partial class EnemyBrain : Node
 
         // Where to stand.
         if (_flanking) UpdateFlank(dt);
+        else if (_peeking) UpdatePeek(dt);
         else
         {
             _repositionTimer -= dt;
             if (_repositionTimer <= 0f) ChoosePosition();
+            else if (_hiding && !Unit.HasDestination) MaybePeek(dt);
         }
 
         Vector3 aim = detected ? _target.CenterMass : _lastKnown + Vector3.Up;
@@ -238,30 +305,118 @@ public partial class EnemyBrain : Node
             FireInBursts(dt, aim);
     }
 
-    /// <summary>Stay in good cover; otherwise run for the nearest cover that protects from the target.</summary>
+    /// <summary>
+    /// Where to fight from, judged against where the target was last SEEN (no peeking at its real position):
+    ///   1. stay put if this is still a firing position (hidden at the hips, can shoot from the eyes)
+    ///   2. otherwise run to the nearest firing position
+    ///   3. none? at least get behind something (hiding beats bleeding)
+    ///   4. nowhere to hide: hold ground, or back off if too close. Never charge across open ground.
+    /// (Baseline before this: only 1-7% of the shots that reached enemies found them in cover.)
+    /// </summary>
     private void ChoosePosition()
     {
         _repositionTimer = (float)GD.RandRange(1.5, 2.5);
-        Vector3 threat = _target!.GlobalPosition;
+        var cover = CoverSystem.Current;
+        Vector3 threat = _compromisedFrom ?? _lastKnown;
+        _compromisedFrom = null;
+        Vector3 threatChest = threat + Vector3.Up;
         float maxRange = Unit.Weapon.Data.Range - 4f;
 
-        if (Unit.CurrentCover is CoverPoint here && CoverSystem.Protects(here, threat)
-            && here.Position.DistanceTo(threat) < maxRange)
-            return;
+        if (cover == null) return;
 
-        var cover = CoverSystem.Current?.FindCover(Unit, Unit.GlobalPosition, threat, CoverSearchRadius, 5f, maxRange);
-        if (cover != null)
+        if (Unit.CurrentCover is CoverPoint here && here.Position.DistanceTo(threat) < maxRange
+            && cover.IsFiringPosition(here, threatChest))
         {
-            cover.Occupant = Unit;
-            if (Unit.Destination.DistanceTo(cover.Position) > 0.3f || !Unit.HasDestination)
-                Unit.MoveTo(cover.Position);
+            _hiding = false;
             return;
         }
 
-        // No cover: close to fighting range, otherwise hold still and shoot.
-        float dist = Unit.GlobalPosition.DistanceTo(threat);
-        if (dist > PreferredRange + 3f) Unit.MoveTo(threat);
-        else if (Unit.HasDestination) Unit.Stop();
+        if (cover.FindFiringPosition(Unit, Unit.GlobalPosition, threatChest, CoverSearchRadius, 5f, maxRange) is CoverPoint firing)
+        {
+            GoTo(firing);
+            _hiding = false;
+            return;
+        }
+
+        if (Unit.CurrentCover is CoverPoint shelter && CoverSystem.Protects(shelter, threat) && cover.Shelters(shelter, threatChest))
+        {
+            _hiding = true;
+            return;
+        }
+
+        if (cover.FindCover(Unit, Unit.GlobalPosition, threat, CoverSearchRadius, 4f, maxRange + 10f) is CoverPoint hide)
+        {
+            GoTo(hide);
+            _hiding = true;
+            return;
+        }
+
+        // Caught in the open with nothing nearby: hold and shoot, or give ground if they're right on top of us.
+        _hiding = false;
+        Vector3 away = Unit.GlobalPosition - threat;
+        away.Y = 0f;
+        if (away.Length() < 7f && away.LengthSquared() > 0.01f)
+            Unit.MoveTo(NavigationServer3D.MapGetClosestPoint(Unit.Agent.GetNavigationMap(), Unit.GlobalPosition + away.Normalized() * 5f));
+        else if (Unit.HasDestination)
+            Unit.Stop();
+    }
+
+    // ---- Peeking: lean out from behind tall cover, fire a burst, duck back ----
+
+    private const float PeekEvery = 2.2f;
+
+    private void MaybePeek(float dt)
+    {
+        _peekCooldown -= dt;
+        if (_peekCooldown > 0f || Unit.IsPinned || Unit.CurrentCover is not CoverPoint home) return;
+        _peekCooldown = PeekEvery * (float)GD.RandRange(0.7, 1.4);
+
+        Vector3? spot = FindPeekSpot(home, _lastKnown + Vector3.Up);
+        if (spot == null) return;
+        _peeking = true;
+        _peekHome = home;
+        _peekTimer = (float)GD.RandRange(1.6, 2.6);
+        Unit.MoveTo(spot.Value);
+    }
+
+    private void UpdatePeek(float dt)
+    {
+        _peekTimer -= dt;
+        if (_peekTimer > 0f && !Unit.IsPinned) return;
+        // Duck back (sooner if pinned).
+        _peeking = false;
+        _peekCooldown = PeekEvery * (float)GD.RandRange(0.7, 1.4);
+        if (_peekHome != null) Unit.MoveTo(_peekHome.Position);
+    }
+
+    /// <summary>A spot a step or two beside the cover, on the same side of it, with a clear eye-line to the threat.</summary>
+    private Vector3? FindPeekSpot(CoverPoint home, Vector3 threatChest)
+    {
+        var space = Unit.GetWorld3D().DirectSpaceState;
+        Rid map = Unit.Agent.GetNavigationMap();
+        Vector3? best = null;
+        float bestDist = float.MaxValue;
+        foreach (float r in new[] { 1.2f, 2.0f })
+        for (int i = 0; i < 8; i++)
+        {
+            float a = i * Mathf.Tau / 8f;
+            Vector3 want = home.Position + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * r;
+            Vector3 cand = NavigationServer3D.MapGetClosestPoint(map, want);
+            if (new Vector2(cand.X - want.X, cand.Z - want.Z).Length() > 0.3f) continue;
+            cand.Y = home.Position.Y;
+            if (!World.NavigationUtil.SameSide(space, home.Position, cand)) continue;
+            var eye = PhysicsRayQueryParameters3D.Create(cand + Vector3.Up * 1.45f, threatChest, PhysicsLayers.SolidSightBlockers);
+            if (space.IntersectRay(eye).Count > 0) continue;
+            if (r < bestDist) { bestDist = r; best = cand; }
+        }
+        return best;
+    }
+
+    private void GoTo(CoverPoint p)
+    {
+        p.Occupant = Unit;
+        if (!Unit.HasDestination || Unit.Destination.DistanceTo(p.Position) > 0.3f)
+            Unit.MoveTo(p.Position);
     }
 
     private void FireInBursts(float dt, Vector3 aim)
@@ -315,20 +470,33 @@ public partial class EnemyBrain : Node
         CombatStats.FlanksStarted++;
         _flanking = true;
         _flankTimer = FlankTimeout;
-        Unit.MoveTo(flankPoint);
+        _flankGoal = flankPoint;
+        NextFlankLeg();
         return true;
+    }
+
+    /// <summary>
+    /// Bound toward the flank point cover to cover, sheltered from the target, crossing open ground only where
+    /// there's no cover. (Measured: flankers sprinting in the open took up to 30 hits a fight.)
+    /// </summary>
+    private void NextFlankLeg()
+    {
+        if (CoverSystem.Current?.FindHop(Unit, _flankGoal, 10f, _lastKnown) is CoverPoint hop) GoTo(hop);
+        else Unit.MoveTo(_flankGoal);
     }
 
     private void UpdateFlank(float dt)
     {
         _flankTimer -= dt;
-        bool arrived = !Unit.HasDestination;
-        bool tooClose = Unit.GlobalPosition.DistanceTo(_target!.GlobalPosition) < 8f;
-        if (arrived || tooClose || _flankTimer <= 0f)
+        bool atGoal = Unit.GlobalPosition.DistanceTo(_flankGoal) < 3f;
+        bool tooClose = Unit.GlobalPosition.DistanceTo(_lastKnown) < 8f;
+        if (atGoal || tooClose || _flankTimer <= 0f)
         {
             StopFlanking();
             ChoosePosition();
+            return;
         }
+        if (!Unit.HasDestination) NextFlankLeg(); // reached a bound: next one
     }
 
     private void StopFlanking()
@@ -366,10 +534,27 @@ public partial class EnemyBrain : Node
         BeginInvestigate(shot.Position + jitter);
     }
 
+    /// <summary>Everyone within earshot of a blast comes to see what happened.</summary>
+    private void OnExplosionHeard(Vector3 position, float radius)
+    {
+        if (!Unit.IsAlive || _state == State.Combat) return;
+        if (Unit.GlobalPosition.DistanceTo(position) > 40f) return;
+        BeginInvestigate(position + new Vector3((float)GD.RandRange(-4.0, 4.0), 0f, (float)GD.RandRange(-4.0, 4.0)));
+    }
+
     private void OnDamaged(DamageInfo info)
     {
         if (!Unit.IsAlive || info.Source is not Unit attacker || attacker.Faction == Unit.Faction) return;
+        bool wasInCombat = _state == State.Combat;
         if (Perception.CanDetect(Unit, attacker, Perception.SightRange)) EnterCombat(attacker);
-        else if (_state != State.Combat) BeginInvestigate(attacker.GlobalPosition);
+        else if (!wasInCombat) BeginInvestigate(attacker.GlobalPosition, duckFirst: true);
+
+        // Hit while fighting: wherever we are isn't safe from THIS shooter. Re-think position now.
+        if (wasInCombat && !_flanking)
+        {
+            _compromisedFrom = attacker.GlobalPosition;
+            _peeking = false;
+            _repositionTimer = 0f;
+        }
     }
 }

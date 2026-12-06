@@ -15,6 +15,13 @@ public partial class Game : Node
 
 	public override void _Ready() => StartMission();
 
+	/// <summary>Shutdown: release GPU resources held in static caches, or the renderer reports them as leaked.</summary>
+	public override void _ExitTree()
+	{
+		Fx.ExplosionFx.Release();
+		World.JungleMaterials.Release();
+	}
+
 	private void StartMission()
 	{
 		if (_mission != null)

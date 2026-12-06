@@ -11,7 +11,8 @@ public enum SfxId
     Impact,
     FleshHit,
     Death,
-    Rustle
+    Rustle,
+    Explosion
 }
 
 /// <summary>
@@ -57,6 +58,7 @@ public partial class Sfx : Node
         _streams[SfxId.FleshHit] = Variants(3, v => Thud(0.13f, 500f + v * 120f, 110f, 0.9f));
         _streams[SfxId.Death] = Variants(2, v => Thud(0.32f, 380f + v * 80f, 75f, 1.0f));
         _streams[SfxId.Rustle] = Variants(2, _ => Rustle(0.28f));
+        _streams[SfxId.Explosion] = Variants(3, v => Boom(0.9f + v * 0.08f));
     }
 
     /// <summary>Plays a sound at a world position. Safe to call when the bank isn't loaded (does nothing).</summary>
@@ -116,6 +118,28 @@ public partial class Sfx : Node
             float env = MathF.Exp(-t * (8f / duration));
             float tone = toneHz > 0f ? MathF.Sin(Mathf.Tau * toneHz * t) * 0.8f : 0f;
             s[i] = (lp * 1.6f + tone) * env * gain;
+        }
+        return s;
+    }
+
+    /// <summary>Explosion: sharp crack, deep sub thump sliding down in pitch, long rumbling tail.</summary>
+    private float[] Boom(float pitch)
+    {
+        int n = (int)(MixRate * 2.2f);
+        var s = new float[n];
+        float lp = 0f, lp2 = 0f, phase = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)MixRate;
+            float noise = Noise();
+            lp += (noise - lp) * 0.12f;
+            lp2 += (lp - lp2) * 0.03f;
+            float crack = t < 0.012f ? noise * (1f - t / 0.012f) : 0f;
+            phase += Mathf.Tau * (38f + 50f * MathF.Exp(-t * 9f)) * pitch / MixRate;
+            float thump = MathF.Sin(phase) * MathF.Exp(-t * 4.5f);
+            float body = lp * MathF.Exp(-t * 6f) * 2.2f;
+            float rumble = lp2 * MathF.Exp(-t * 1.6f) * 6f;
+            s[i] = crack * 0.7f + thump * 1.1f + body + rumble;
         }
         return s;
     }

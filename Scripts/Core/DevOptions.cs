@@ -12,6 +12,7 @@ namespace DisposableHeroes.Core;
 ///   --steer-test                   simulate holding the move button while sweeping the cursor in an arc
 ///   --no-enemies                   spawn no enemies (movement tests)
 ///   --order-test=hut|wall          order the squad into the west hut / behind the long wall, report who's where
+///   --blast-test=grenade|barrels   throw a grenade 14 m ahead at 2.5 s / blow the village fuel drums at 3 s
 /// Used by Sage to verify builds without clicking around.
 /// </summary>
 public static class DevOptions
@@ -23,6 +24,7 @@ public static class DevOptions
     public static bool SteerTest { get; }
     public static bool NoEnemies { get; }
     public static string? OrderTest { get; }
+    public static string? BlastTest { get; }
 
     static DevOptions()
     {
@@ -40,6 +42,8 @@ public static class DevOptions
                 NoEnemies = true;
             else if (arg.StartsWith("--order-test="))
                 OrderTest = arg["--order-test=".Length..];
+            else if (arg.StartsWith("--blast-test="))
+                BlastTest = arg["--blast-test=".Length..];
             else if (arg.StartsWith("--quit-after="))
                 QuitAfter = ParseFloat(arg["--quit-after=".Length..], QuitAfter);
         }

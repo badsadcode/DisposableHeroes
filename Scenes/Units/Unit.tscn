@@ -13,12 +13,23 @@ height = 1.6
 [sub_resource type="StandardMaterial3D" id="Mat_uniform"]
 next_pass = ExtResource("5_xray")
 albedo_color = Color(0.31, 0.37, 0.2, 1)
-roughness = 0.75
+roughness = 0.7
+rim_enabled = true
+rim = 0.45
+rim_tint = 0.35
+clearcoat_enabled = true
+clearcoat = 0.25
+clearcoat_roughness = 0.45
 
 [sub_resource type="StandardMaterial3D" id="Mat_skin"]
 next_pass = ExtResource("5_xray")
 albedo_color = Color(0.93, 0.74, 0.6, 1)
-roughness = 0.6
+roughness = 0.55
+rim_enabled = true
+rim = 0.35
+rim_tint = 0.5
+subsurf_scatter_enabled = true
+subsurf_scatter_strength = 0.35
 
 [sub_resource type="StandardMaterial3D" id="Mat_gun"]
 albedo_color = Color(0.12, 0.12, 0.13, 1)

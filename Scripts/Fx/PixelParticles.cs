@@ -20,6 +20,15 @@ public partial class PixelParticles : MultiMeshInstance3D
     /// <summary>Ground height under a point. Flat by default; the level can supply a real one.</summary>
     public Func<Vector3, float> GroundHeight { get; set; } = _ => 0f;
 
+    /// <summary>Raised when a particle that was emitted with paint=true comes to rest: (position, size).</summary>
+    public event Action<Vector3, float>? PaintSettled;
+
+    /// <summary>Unshaded and glowing (embers, sparks): colours above 1 bloom. Set before adding to the tree.</summary>
+    [Export] public bool Emissive { get; set; }
+
+    /// <summary>Seconds a painting particle stays visible after landing: the stain it left takes over.</summary>
+    private const float PaintedLinger = 1.2f;
+
     private struct Particle
     {
         public Vector3 Position;
@@ -30,6 +39,7 @@ public partial class PixelParticles : MultiMeshInstance3D
         public float Life;
         public bool Alive;
         public bool Settled;
+        public bool Paints;
     }
 
     private Particle[] _particles = Array.Empty<Particle>();
@@ -50,18 +60,19 @@ public partial class PixelParticles : MultiMeshInstance3D
         mm.InstanceCount = Capacity;
         Multimesh = mm;
 
-        MaterialOverride = new StandardMaterial3D
-        {
-            VertexColorUseAsAlbedo = true,
-            Roughness = 0.45f
-        };
+        MaterialOverride = Emissive
+            ? new StandardMaterial3D { VertexColorUseAsAlbedo = true, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded }
+            : new StandardMaterial3D { VertexColorUseAsAlbedo = true, Roughness = 0.45f };
         CastShadow = ShadowCastingSetting.Off;
         // Particles fly everywhere; never let the whole batch get frustum-culled.
         CustomAabb = new Aabb(new Vector3(-500f, -50f, -500f), new Vector3(1000f, 200f, 1000f));
     }
 
-    /// <summary>Spawns one cube. Oldest particles are recycled when the pool is full.</summary>
-    public void Emit(Vector3 position, Vector3 velocity, float size, float life, Color color)
+    /// <summary>
+    /// Spawns one cube. Oldest particles are recycled when the pool is full.
+    /// <paramref name="paint"/>: when it lands it raises PaintSettled (blood soaks into the ground) and fades soon after.
+    /// </summary>
+    public void Emit(Vector3 position, Vector3 velocity, float size, float life, Color color, bool paint = false)
     {
         _particles[_next] = new Particle
         {
@@ -70,7 +81,8 @@ public partial class PixelParticles : MultiMeshInstance3D
             Size = size,
             Life = life,
             Color = color,
-            Alive = true
+            Alive = true,
+            Paints = paint
         };
         _next = (_next + 1) % Capacity;
     }
@@ -128,6 +140,11 @@ public partial class PixelParticles : MultiMeshInstance3D
         {
             p.Velocity = Vector3.Zero;
             p.Settled = true;
+            if (p.Paints)
+            {
+                PaintSettled?.Invoke(p.Position, p.Size);
+                p.Life = Mathf.Min(p.Life, p.Age + PaintedLinger);
+            }
         }
     }
 }

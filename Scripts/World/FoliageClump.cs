@@ -8,7 +8,7 @@ namespace DisposableHeroes.World;
 /// <summary>
 /// A clump of jungle vegetation. Blocks sight (see Perception), never blocks movement,
 /// soaks some bullets and lets others through, and gets shredded by gunfire until a stump is left
-/// and the sightline is open. Greybox look: a few leafy blobs. The real jungle arrives in Milestone 3.
+/// and the sightline is open. Looks: big wind-swayed ferns around a leafy core (World/VegetationMeshes).
 /// </summary>
 public partial class FoliageClump : StaticBody3D, IDamageable
 {
@@ -17,7 +17,6 @@ public partial class FoliageClump : StaticBody3D, IDamageable
 
     private static readonly Color LeafDark = new(0.10f, 0.24f, 0.08f);
     private static readonly Color LeafLight = new(0.24f, 0.42f, 0.12f);
-    private static StandardMaterial3D[]? _leafMats;
     private static StandardMaterial3D? _stumpMat;
 
     public Faction Faction => Faction.Neutral;
@@ -49,23 +48,38 @@ public partial class FoliageClump : StaticBody3D, IDamageable
 
         clump._leaves = new Node3D { Name = "Leaves" };
         clump.AddChild(clump._leaves);
-        var mats = LeafMaterials();
-        int blobs = 3 + (int)(radius * 3f);
-        for (int i = 0; i < blobs; i++)
+
+        // Big tropical ferns fanning out and up to the clump's height (the fern mesh is ~1 m wide, ~0.4 m tall)...
+        int ferns = 2 + (int)(radius * 1.5f);
+        for (int i = 0; i < ferns; i++)
         {
             float a = rng.RandfRange(0f, Mathf.Tau);
-            float d = rng.RandfRange(0f, radius * 0.55f);
-            float r = rng.RandfRange(radius * 0.45f, radius * 0.75f);
-            float y = rng.RandfRange(height * 0.3f, height - r * 0.6f);
-            clump._leaves.AddChild(new MeshInstance3D
-            {
-                Mesh = new SphereMesh { Radius = r, Height = r * 1.7f, RadialSegments = 8, Rings = 5 },
-                MaterialOverride = mats[rng.RandiRange(0, mats.Length - 1)],
-                Position = new Vector3(Mathf.Cos(a) * d, y, Mathf.Sin(a) * d),
-                Rotation = new Vector3(0f, a, 0f)
-            });
+            float d = rng.RandfRange(0f, radius * 0.45f);
+            float s = radius * rng.RandfRange(0.9f, 1.25f);
+            clump._leaves.AddChild(Plant(VegetationMeshes.BuildFernMesh(), JungleMaterials.Leaves, rng,
+                new Vector3(Mathf.Cos(a) * d, 0f, Mathf.Sin(a) * d),
+                new Vector3(s, height * rng.RandfRange(2.4f, 3.4f), s), rng.RandfRange(0f, Mathf.Tau)));
         }
+        // ...around a dense leafy core, so the sight-block looks as solid as it is.
+        clump._leaves.AddChild(Plant(VegetationMeshes.BuildFacetedCanopyMesh(1f, rng.RandiRange(0, 4)), JungleMaterials.Leaves, rng,
+            new Vector3(0f, height * 0.5f, 0f),
+            new Vector3(radius * 0.75f, height * 0.55f, radius * 0.75f), rng.RandfRange(0f, Mathf.Tau)));
         return clump;
+    }
+
+    private static MeshInstance3D Plant(Mesh mesh, Material material, RandomNumberGenerator rng,
+                                        Vector3 position, Vector3 scale, float yaw)
+    {
+        var mi = new MeshInstance3D
+        {
+            Mesh = mesh,
+            MaterialOverride = material,
+            Position = position,
+            Scale = scale,
+            Rotation = new Vector3(0f, yaw, 0f)
+        };
+        mi.SetInstanceShaderParameter("tint", JungleMaterials.RandomTint(rng));
+        return mi;
     }
 
     public void ApplyDamage(DamageInfo info)
@@ -114,20 +128,5 @@ public partial class FoliageClump : StaticBody3D, IDamageable
             Color c = LeafDark.Lerp(LeafLight, GD.Randf());
             particles.Emit(point, v, (float)GD.RandRange(0.06, 0.12), (float)GD.RandRange(4.0, 8.0), c);
         }
-    }
-
-    private static StandardMaterial3D[] LeafMaterials()
-    {
-        if (_leafMats != null) return _leafMats;
-        _leafMats = new StandardMaterial3D[4];
-        for (int i = 0; i < _leafMats.Length; i++)
-        {
-            _leafMats[i] = new StandardMaterial3D
-            {
-                AlbedoColor = LeafDark.Lerp(LeafLight, i / 3f),
-                Roughness = 0.85f
-            };
-        }
-        return _leafMats;
     }
 }

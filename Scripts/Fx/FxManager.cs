@@ -20,6 +20,11 @@ public partial class FxManager : Node3D
     private const float FlashLife = 0.05f;
 
     public PixelParticles Particles { get; private set; } = null!;
+    /// <summary>Glowing cubes: embers, sparks, burning debris.</summary>
+    public PixelParticles Embers { get; private set; } = null!;
+    public GroundPaint Paint { get; private set; } = null!;
+    /// <summary>Blood on walls behind whoever gets hit.</summary>
+    public WallSplatter Splatter { get; private set; } = null!;
 
     private sealed class TracerSlot
     {
@@ -52,8 +57,18 @@ public partial class FxManager : Node3D
 
     public override void _Ready()
     {
+        Paint = new GroundPaint { Name = "GroundPaint" };
+        AddChild(Paint);
+
         Particles = new PixelParticles { Name = "PixelParticles" };
         AddChild(Particles);
+        Particles.PaintSettled += (pos, size) => Paint.Splat(pos, size * 1.5f, GroundPaint.Channel.Blood, 0.75f);
+
+        Embers = new PixelParticles { Name = "Embers", Emissive = true, Capacity = 800 };
+        AddChild(Embers);
+
+        Splatter = new WallSplatter { Name = "WallSplatter" };
+        AddChild(Splatter);
 
         _squadTracerMat = Emissive(new Color(1f, 0.86f, 0.4f), 4f);
         _juntaTracerMat = Emissive(new Color(1f, 0.28f, 0.18f), 4f);
@@ -150,7 +165,7 @@ public partial class FxManager : Node3D
             Vector3 v = (baseDir + Vector3.Up * 0.6f + RandomVector() * 0.7f).Normalized()
                         * (float)GD.RandRange(2.5, 7.5) * Mathf.Sqrt(intensity);
             Color c = new Color(0.55f, 0.02f, 0.03f).Lerp(new Color(0.85f, 0.06f, 0.05f), GD.Randf());
-            Particles.Emit(point, v, (float)GD.RandRange(0.07, 0.16), (float)GD.RandRange(6.0, 12.0), c);
+            Particles.Emit(point, v, (float)GD.RandRange(0.07, 0.16), (float)GD.RandRange(6.0, 12.0), c, paint: true);
         }
     }
 

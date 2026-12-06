@@ -131,7 +131,13 @@ public partial class Weapon : Node3D
                     return point;
 
                 case Unit target when target.IsAlive:
-                    if (GD.Randf() < target.CoverProtectionAgainst(muzzle))
+                    float protection = target.CoverProtectionAgainst(muzzle);
+                    if (target.Faction == Faction.Junta)
+                    {
+                        if (protection > 0f) CombatStats.EnemyShotsInCover++;
+                        else CombatStats.EnemyShotsExposed++;
+                    }
+                    if (GD.Randf() < protection)
                     {
                         // The cover took it. Puff of dirt in front of the target, and a very nervous target.
                         Vector3 coverHit = point - dir * 0.6f;
