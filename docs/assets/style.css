@@ -1,0 +1,372 @@
+/* Disposable Heroes — Field Dispatches
+   A field-dossier look: olive drab and gunmetal, hazard stripes, manila paper, rubber stamps,
+   taped Polaroids. Fonts: Black Ops One (stencil headings), Courier Prime (typewritten body),
+   Permanent Marker (handwriting). */
+
+:root {
+  --olive-900: #1d2414;
+  --olive-800: #262f1a;
+  --olive-700: #333f22;
+  --olive-500: #5a6b3a;
+  --gunmetal: #2b2f33;
+  --amber: #e2a72e;
+  --amber-hot: #ffbf3c;
+  --manila: #ecdfb9;
+  --manila-dark: #d9c894;
+  --ink: #2a2418;
+  --ink-soft: #5a4e36;
+  --stamp-red: #b3261e;
+  --stamp-blue: #1f4e8c;
+  --blood: #7a0d0d;
+  --hazard: repeating-linear-gradient(-45deg, var(--amber) 0 18px, #141414 18px 36px);
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  color: var(--manila);
+  font: 18px/1.65 "Courier Prime", "Courier New", monospace;
+  background:
+    radial-gradient(ellipse at 20% 0%, rgba(226, 167, 46, 0.08), transparent 55%),
+    radial-gradient(ellipse at 80% 100%, rgba(122, 13, 13, 0.12), transparent 50%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.015) 0 2px, transparent 2px 4px),
+    var(--olive-900);
+  min-height: 100vh;
+}
+
+a { color: var(--amber-hot); }
+a:hover { color: #fff; }
+
+img { max-width: 100%; display: block; }
+
+.wrap { width: min(980px, 92vw); margin: 0 auto; }
+
+/* ---------- Masthead ---------- */
+
+.hazard { height: 14px; background: var(--hazard); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.5); }
+
+.masthead {
+  position: relative;
+  padding: 56px 0 44px;
+  text-align: center;
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.35), transparent 40%),
+    linear-gradient(90deg, var(--olive-800), var(--olive-700) 50%, var(--olive-800));
+  border-bottom: 4px solid #111;
+  overflow: hidden;
+}
+
+/* rivets */
+.masthead::before, .masthead::after {
+  content: "";
+  position: absolute;
+  top: 18px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #9aa08f, #3a3f36 70%);
+  box-shadow: 0 1px 2px #000;
+}
+.masthead::before { left: 22px; }
+.masthead::after { right: 22px; }
+
+.masthead .kicker {
+  font-family: "Black Ops One", Impact, sans-serif;
+  letter-spacing: 0.35em;
+  color: var(--amber);
+  font-size: 0.85rem;
+  margin: 0 0 10px;
+}
+
+.masthead h1 {
+  font-family: "Black Ops One", Impact, sans-serif;
+  font-weight: 400;
+  font-size: clamp(2.6rem, 8vw, 5.4rem);
+  line-height: 0.95;
+  margin: 0;
+  color: #f2e8c8;
+  text-shadow: 0 3px 0 #10140b, 0 6px 18px rgba(0, 0, 0, 0.6);
+}
+
+.masthead h1 small {
+  display: block;
+  font-size: 0.36em;
+  letter-spacing: 0.3em;
+  color: var(--amber);
+  margin-top: 10px;
+}
+
+.masthead .tagline {
+  font-family: "Permanent Marker", cursive;
+  font-size: 1.35rem;
+  color: #f2e8c8;
+  margin: 26px 0 0;
+  transform: rotate(-1.5deg);
+}
+
+.masthead .tagline span { color: var(--amber-hot); }
+
+/* ---------- Dispatch cards (front page) ---------- */
+
+.section-label {
+  font-family: "Black Ops One", Impact, sans-serif;
+  letter-spacing: 0.25em;
+  color: var(--amber);
+  font-size: 0.95rem;
+  margin: 48px 0 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.section-label::after { content: ""; flex: 1; height: 3px; background: var(--hazard); opacity: 0.6; }
+
+.dispatch-card {
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  gap: 26px;
+  align-items: center;
+  background: var(--manila);
+  color: var(--ink);
+  padding: 22px;
+  border-radius: 3px;
+  text-decoration: none;
+  position: relative;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 0 60px rgba(120, 90, 30, 0.18);
+  transform: rotate(-0.4deg);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.dispatch-card:hover { transform: rotate(0deg) translateY(-3px); color: var(--ink); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), inset 0 0 60px rgba(120, 90, 30, 0.18); }
+.dispatch-card img { border: 6px solid #fff; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35); transform: rotate(-2deg); }
+.dispatch-card h2 { font-family: "Black Ops One", Impact, sans-serif; font-weight: 400; font-size: 1.9rem; margin: 4px 0 8px; line-height: 1.1; }
+.dispatch-card .meta { font-size: 0.85rem; color: var(--ink-soft); letter-spacing: 0.08em; text-transform: uppercase; }
+.dispatch-card p { margin: 8px 0 0; }
+.dispatch-card .go { display: inline-block; margin-top: 14px; font-family: "Black Ops One", Impact, sans-serif; color: var(--stamp-red); letter-spacing: 0.1em; }
+
+.redacted-card { opacity: 0.55; transform: rotate(0.6deg); pointer-events: none; margin-top: 26px; }
+.redacted-card .bar { background: var(--ink); color: transparent; border-radius: 2px; user-select: none; }
+
+/* ---------- The dispatch paper ---------- */
+
+.paper {
+  position: relative;
+  background:
+    linear-gradient(transparent 0 calc(100% - 1px), rgba(90, 78, 54, 0.12) 0) 0 0 / 100% 1.65em,
+    radial-gradient(ellipse at 30% 10%, rgba(255, 255, 255, 0.35), transparent 60%),
+    var(--manila);
+  color: var(--ink);
+  margin: 46px auto 60px;
+  padding: 64px clamp(22px, 6vw, 72px) 56px;
+  border-radius: 2px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), inset 0 0 90px rgba(120, 90, 30, 0.22);
+}
+
+/* a paperclip */
+.paper::before {
+  content: "";
+  position: absolute;
+  top: -18px;
+  left: 44px;
+  width: 22px;
+  height: 64px;
+  border: 4px solid #a9aeb2;
+  border-radius: 12px;
+  box-shadow: 1px 2px 3px rgba(0, 0, 0, 0.35);
+}
+
+.paper .header-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  border-bottom: 2px dashed rgba(42, 36, 24, 0.35);
+  padding-bottom: 12px;
+}
+
+.paper h1 {
+  font-family: "Black Ops One", Impact, sans-serif;
+  font-weight: 400;
+  font-size: clamp(2rem, 5.5vw, 3.3rem);
+  line-height: 1.05;
+  margin: 26px 0 8px;
+}
+
+.paper h2 {
+  font-family: "Black Ops One", Impact, sans-serif;
+  font-weight: 400;
+  font-size: 1.6rem;
+  margin: 48px 0 6px;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.paper h2 .op { font-size: 0.75rem; letter-spacing: 0.2em; color: #fff; background: var(--olive-700); padding: 3px 8px; border-radius: 2px; }
+
+.paper p { margin: 14px 0; }
+.paper strong { color: #000; }
+.paper .lede { font-size: 1.12rem; }
+
+.marker { font-family: "Permanent Marker", cursive; color: var(--stamp-red); font-size: 1.15em; }
+
+.redact { background: var(--ink); color: transparent; padding: 0 4px; border-radius: 2px; user-select: none; }
+
+/* ---------- Stamps ---------- */
+
+.stamp {
+  display: inline-block;
+  font-family: "Black Ops One", Impact, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  padding: 6px 14px;
+  border: 4px double currentColor;
+  border-radius: 6px;
+  color: var(--stamp-red);
+  opacity: 0.85;
+  mix-blend-mode: multiply;
+  transform: rotate(-8deg);
+  /* worn ink */
+  -webkit-mask-image: radial-gradient(circle at 30% 40%, #000 60%, rgba(0, 0, 0, 0.55) 100%);
+          mask-image: radial-gradient(circle at 30% 40%, #000 60%, rgba(0, 0, 0, 0.55) 100%);
+}
+.stamp.blue { color: var(--stamp-blue); transform: rotate(5deg); }
+.stamp.big { font-size: 1.5rem; }
+
+/* slammed half off the top edge, clear of the header text */
+.paper > .stamp.corner { position: absolute; top: -20px; right: 34px; background: rgba(236, 223, 185, 0.6); }
+
+/* ---------- Polaroids ---------- */
+
+.polaroid {
+  background: #fbfaf5;
+  padding: 12px 12px 14px;
+  margin: 30px auto;
+  width: min(100%, 680px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  position: relative;
+  transform: rotate(-1.2deg);
+}
+.polaroid.right { transform: rotate(1.4deg); }
+.polaroid figcaption {
+  font-family: "Permanent Marker", cursive;
+  font-size: 1.15rem;
+  color: #222;
+  text-align: center;
+  margin-top: 10px;
+  line-height: 1.3;
+}
+/* tape */
+.polaroid::before {
+  content: "";
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  width: 120px;
+  height: 30px;
+  transform: translateX(-50%) rotate(-3deg);
+  background: rgba(236, 224, 180, 0.75);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin: 26px 0; }
+.pair .polaroid { margin: 10px 0; width: 100%; }
+
+.before-after { position: relative; }
+/* on a photo the multiply blend vanishes into the dark pixels: print it solid instead */
+.before-after .stamp { position: absolute; top: 22px; left: 22px; z-index: 2; background: rgba(251, 250, 245, 0.85); mix-blend-mode: normal; opacity: 0.95; }
+
+/* ---------- Incident reports ---------- */
+
+.incident {
+  border: 2px solid var(--ink);
+  background: rgba(255, 255, 255, 0.35);
+  margin: 22px 0;
+  padding: 16px 20px 18px;
+  position: relative;
+}
+.incident .tag {
+  position: absolute;
+  top: -13px;
+  left: 16px;
+  background: var(--ink);
+  color: var(--manila);
+  font-family: "Black Ops One", Impact, sans-serif;
+  font-size: 0.8rem;
+  letter-spacing: 0.15em;
+  padding: 2px 10px;
+}
+.incident h3 { font-family: "Black Ops One", Impact, sans-serif; font-weight: 400; margin: 6px 0 6px; font-size: 1.25rem; }
+.incident p { margin: 6px 0; }
+.incident .status { font-weight: 700; color: var(--olive-500); }
+.incident .status::before { content: "STATUS: "; color: var(--ink-soft); font-weight: 400; }
+.incident .stamp { position: absolute; right: 14px; bottom: 12px; font-size: 0.85rem; }
+
+/* ---------- The invoice ---------- */
+
+.invoice {
+  background: #fffdf4;
+  border-top: 10px solid var(--olive-700);
+  padding: 22px 24px 26px;
+  margin: 34px 0;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  position: relative;
+  transform: rotate(0.5deg);
+}
+.invoice h3 { font-family: "Black Ops One", Impact, sans-serif; font-weight: 400; margin: 0; font-size: 1.4rem; }
+.invoice .from { font-size: 0.85rem; color: var(--ink-soft); margin-bottom: 14px; }
+.invoice table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.invoice td { padding: 7px 4px; border-bottom: 1px dotted rgba(42, 36, 24, 0.35); vertical-align: top; }
+.invoice td:last-child { text-align: right; white-space: nowrap; }
+.invoice tr.total td { border-bottom: none; border-top: 3px double var(--ink); font-weight: 700; padding-top: 10px; }
+.invoice .stamp { position: absolute; right: 150px; bottom: 46px; font-size: 1.2rem; }
+
+/* ---------- Bits ---------- */
+
+.radio {
+  background: var(--gunmetal);
+  color: #d6e8c2;
+  border-left: 6px solid var(--amber);
+  padding: 14px 18px;
+  margin: 24px 0;
+  font-size: 0.98rem;
+}
+.radio b { color: var(--amber-hot); }
+
+.next {
+  background: var(--olive-700);
+  color: var(--manila);
+  padding: 22px 26px;
+  margin-top: 46px;
+  border-radius: 3px;
+}
+.next h2 { margin-top: 0; color: var(--amber-hot); }
+
+.back { display: inline-block; margin: 28px 0 0; font-family: "Black Ops One", Impact, sans-serif; letter-spacing: 0.12em; text-decoration: none; }
+
+footer {
+  text-align: center;
+  color: #a9b08f;
+  padding: 36px 0 46px;
+  font-size: 0.9rem;
+}
+footer .motto { font-family: "Permanent Marker", cursive; color: var(--amber); font-size: 1.1rem; }
+
+/* ---------- Small screens ---------- */
+
+@media (max-width: 720px) {
+  .dispatch-card { grid-template-columns: 1fr; }
+  .pair { grid-template-columns: 1fr; }
+  .paper > .stamp.corner { position: static; margin-bottom: 8px; }
+  .invoice .stamp { position: static; margin-top: 14px; }
+  .incident .stamp { position: static; margin-top: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .dispatch-card { transition: none; }
+}
